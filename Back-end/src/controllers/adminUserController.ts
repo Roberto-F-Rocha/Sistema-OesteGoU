@@ -1,5 +1,6 @@
 import { NotificationType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
+import { getIO } from "../lib/socket";
 import { createNotification } from "../services/notificationService";
 import { createAuditLog, getRequestAuditData } from "../utils/audit";
 
@@ -39,6 +40,7 @@ export async function updateUserStatus(req, res) {
   if (user.role === "admin" && user.id === req.user.id && status !== "active") {
     return res.status(400).json({ error: "Você não pode desativar ou bloquear a própria conta administrativa" });
   }
+  if (user.role === "admin" && user.cityId !== req.user.cityId) return res.status(403).json({ error: "Gerencie responsáveis somente no seu município" });
 
   if (user.role === "student" && user.status === "pending" && status === "active") {
     const approvedProof = user.documents.find((document) => document.status === "approved");
@@ -80,6 +82,7 @@ export async function updateUserStatus(req, res) {
       type: NotificationType.warning,
     },
   };
+  if (status !== "active") getIO()?.in(`user_${user.id}`).disconnectSockets(true);
 
   const notification = notificationByStatus[status];
   if (notification && user.id !== req.user.id) {

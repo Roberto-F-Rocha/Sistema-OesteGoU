@@ -7,6 +7,7 @@ import {
     Prisma,
 } from "@prisma/client";
 import { prisma } from "../lib/prisma";
+import { createNotification } from "../services/notificationService";
 import { createAuditLog, getRequestAuditData } from "../utils/audit";
 
 function documentLabel(type) {
@@ -27,14 +28,14 @@ async function notifyUser(
     type: NotificationType = NotificationType.info,
     metadata: Record<string, unknown> = {},
 ) {
-    return prisma.notification.create({
-        data: {
+    const owner = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+    return createNotification({
             userId,
             title,
             message,
             type,
-            metadata: metadata as Prisma.InputJsonObject,
-        },
+            link: owner?.role === "driver" ? "/motorista/documentos" : metadata.documentType === "enrollment_proof" ? "/aluno/matricula" : "/aluno/documentos",
+            metadata: { source: "document_review", ...metadata },
     });
 }
 
@@ -131,6 +132,11 @@ export async function listAdminDocuments(req, res) {
 
     const cityIds = req.allowedCities ?? [req.user.cityId];
     const { status, type } = req.query;
+    const ownerId = req.query.userId === undefined ? undefined : Number(req.query.userId);
+    if (ownerId !== undefined && (!Number.isInteger(ownerId) || ownerId <= 0)) return res.status(400).json({ error: "Usuário inválido" });
+    const paged = req.query.paged === "1";
+    const before = req.query.before === undefined ? undefined : Number(req.query.before);
+    if (before !== undefined && (!Number.isInteger(before) || before <= 0)) return res.status(400).json({ error: "Página inválida" });
 
     const validDocumentStatuses = Object.values(DocumentStatus);
     const parsedStatus =
@@ -147,9 +153,12 @@ export async function listAdminDocuments(req, res) {
     const documents = await prisma.userDocument.findMany({
         where: {
             user: { cityId: { in: cityIds } },
+            ...(ownerId ? { userId: ownerId } : {}),
+            ...(before ? { id: { lt: before } } : {}),
             ...(parsedStatus ? { status: parsedStatus } : {}),
             ...(parsedType ? { type: parsedType } : {}),
         },
+        omit: { fileData: true },
         include: {
             user: {
                 select: {
@@ -169,10 +178,11 @@ export async function listAdminDocuments(req, res) {
                 },
             },
         },
-        orderBy: { createdAt: "desc" },
-        take: 200,
+        orderBy: { id: "desc" },
+        take: paged ? 101 : 200,
     });
 
+    if (paged) return res.json({ documents: documents.slice(0, 100), nextCursor: documents.length > 100 ? documents[99].id : null });
     return res.json(documents);
 }
 
@@ -204,7 +214,8 @@ export async function reviewDocument(req, res) {
         return res.status(404).json({ error: "Documento não encontrado" });
     }
 
-    const updated = await prisma.userDocument.update({
+    const updated = await prisma.$transaction(async (tx) => {
+    const updated = await tx.userDocument.update({
         where: { id },
         data: {
             status,
@@ -234,6 +245,16 @@ export async function reviewDocument(req, res) {
                 },
             },
         },
+    });
+
+    if (document.type === "enrollment_proof") {
+        if (document.enrollmentRequirementId) {
+            const latest = await tx.userDocument.findFirst({ where: { enrollmentRequirementId: document.enrollmentRequirementId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+            if (latest?.id === document.id) await tx.enrollmentRequirement.update({ where: { id: document.enrollmentRequirementId }, data: { status } });
+        }
+        if (status === "approved") await tx.user.updateMany({ where: { id: document.userId, role: "student", status: "pending" }, data: { status: "active" } });
+    }
+    return updated;
     });
 
     if (status === "approved" && document.type === "profile_photo") {

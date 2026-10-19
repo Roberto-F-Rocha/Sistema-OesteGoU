@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
@@ -95,19 +95,21 @@ enum MaintenanceTicketStatus {
 }
 
 model City {
-  id        Int      @id @default(autoincrement())
-  name      String
-  state     String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  suspensions       Suspension[]
+  enrollmentPeriods EnrollmentPeriod[]
+  id                Int                @id @default(autoincrement())
+  name              String
+  state             String
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
 
   users              User[]
   universities       University[]
   pickupPoints       PickupPoint[]
   vehicles           Vehicle[]
   routes             TransportRoute[]
-  requesterLinks     CityAgreement[] @relation("RequesterCity")
-  partnerLinks       CityAgreement[] @relation("PartnerCity")
+  requesterLinks     CityAgreement[]     @relation("RequesterCity")
+  partnerLinks       CityAgreement[]     @relation("PartnerCity")
   auditLogs          AuditLog[]
   pushSendLogs       PushSendLog[]
   maintenanceTickets MaintenanceTicket[]
@@ -117,18 +119,20 @@ model City {
 }
 
 model CityAgreement {
-  id              Int             @id @default(autoincrement())
+  autoRenew       Boolean               @default(true)
+  shares          AgreementRouteShare[]
+  id              Int                   @id @default(autoincrement())
   requesterCityId Int
   partnerCityId   Int
-  status          AgreementStatus @default(pending)
+  status          AgreementStatus       @default(pending)
   title           String?
   description     String?
   startsAt        DateTime?
   endsAt          DateTime?
   requestedById   Int?
   approvedById    Int?
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
 
   requesterCity City  @relation("RequesterCity", fields: [requesterCityId], references: [id])
   partnerCity   City  @relation("PartnerCity", fields: [partnerCityId], references: [id])
@@ -140,40 +144,51 @@ model CityAgreement {
 }
 
 model User {
-  id           Int        @id @default(autoincrement())
-  nome         String
-  email        String     @unique
-  senha        String
-  role         UserRole
-  status       UserStatus @default(active)
-  cpf          String?    @unique
-  phone        String?
-  birthDate    DateTime?
-  institution  String?
-  photo        String?
-  cep          String?
-  street       String?
-  number       String?
-  neighborhood String?
-  cityId       Int?
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  operatedRuns            RouteRun[]
+  boardingRecords         BoardingRecord[]
+  studentRequests         StudentRequest[]
+  enrollmentRequirements  EnrollmentRequirement[]
+  passwordResets          PasswordReset[]
+  id                      Int                     @id @default(autoincrement())
+  nome                    String
+  email                   String                  @unique
+  senha                   String
+  mustChangePassword      Boolean                 @default(false)
+  authVersion             Int                     @default(0)
+  passwordChangedAt       DateTime?
+  role                    UserRole
+  status                  UserStatus              @default(active)
+  cpf                     String?                 @unique
+  phone                   String?
+  birthDate               DateTime?
+  institution             String?
+  accessibilityCategories Json                    @default("[]")
+  accessibilityNeeds      String?
+  photo                   String?
+  cep                     String?
+  street                  String?
+  number                  String?
+  neighborhood            String?
+  cityId                  Int?
+  createdAt               DateTime                @default(now())
+  updatedAt               DateTime                @updatedAt
 
-  city                   City?               @relation(fields: [cityId], references: [id])
-  documents              UserDocument[]
-  reservations           Reservation[]
-  sessions               Session[]
-  auditLogs              AuditLog[]
-  notifications          Notification[]
-  pushSubscriptions      PushSubscription[]
-  analyticsEvents        AnalyticsEvent[]
-  pushSendLogs           PushSendLog[]       @relation("PushSentBy")
-  requestedAgreements    CityAgreement[]     @relation("AgreementRequestedBy")
-  approvedAgreements     CityAgreement[]     @relation("AgreementApprovedBy")
-  drivenRoutes           TransportRoute[]    @relation("RouteDriver")
-  reviewedDocuments      UserDocument[]      @relation("DocumentReviewedBy")
-  maintenanceTickets     MaintenanceTicket[] @relation("TicketOpenedBy")
-  resolvedTickets        MaintenanceTicket[] @relation("TicketResolvedBy")
+  city                City?               @relation(fields: [cityId], references: [id])
+  documents           UserDocument[]
+  reservations        Reservation[]
+  trips               TripOccurrence[]
+  sessions            Session[]
+  auditLogs           AuditLog[]
+  notifications       Notification[]
+  pushSubscriptions   PushSubscription[]
+  analyticsEvents     AnalyticsEvent[]
+  pushSendLogs        PushSendLog[]       @relation("PushSentBy")
+  requestedAgreements CityAgreement[]     @relation("AgreementRequestedBy")
+  approvedAgreements  CityAgreement[]     @relation("AgreementApprovedBy")
+  drivenRoutes        TransportRoute[]    @relation("RouteDriver")
+  reviewedDocuments   UserDocument[]      @relation("DocumentReviewedBy")
+  maintenanceTickets  MaintenanceTicket[] @relation("TicketOpenedBy")
+  resolvedTickets     MaintenanceTicket[] @relation("TicketResolvedBy")
 
   @@index([role])
   @@index([cityId])
@@ -213,16 +228,16 @@ model PushSubscription {
 }
 
 model PushSendLog {
-  id             Int      @id @default(autoincrement())
-  title          String
-  message        String
-  url            String?
-  target         String
-  targetRole     UserRole?
-  cityId         Int?
-  sentById       Int?
-  recipients     Int      @default(0)
-  createdAt      DateTime @default(now())
+  id         Int       @id @default(autoincrement())
+  title      String
+  message    String
+  url        String?
+  target     String
+  targetRole UserRole?
+  cityId     Int?
+  sentById   Int?
+  recipients Int       @default(0)
+  createdAt  DateTime  @default(now())
 
   city   City? @relation(fields: [cityId], references: [id])
   sentBy User? @relation("PushSentBy", fields: [sentById], references: [id])
@@ -247,21 +262,23 @@ model AnalyticsEvent {
 }
 
 model UserDocument {
-  id               Int              @id @default(autoincrement())
-  userId           Int
-  type             DocumentType
-  status           DocumentStatus   @default(pending)
-  fileName         String
-  filePath         String?
-  fileData         Bytes?
-  mimeType         String
-  sizeBytes        Int
-  moderationStatus ModerationStatus @default(not_required)
-  moderationReason String?
-  reviewedById     Int?
-  reviewedAt       DateTime?
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
+  enrollmentRequirementId Int?
+  enrollmentRequirement   EnrollmentRequirement? @relation(fields: [enrollmentRequirementId], references: [id])
+  id                      Int                    @id @default(autoincrement())
+  userId                  Int
+  type                    DocumentType
+  status                  DocumentStatus         @default(pending)
+  fileName                String
+  filePath                String?
+  fileData                Bytes?
+  mimeType                String
+  sizeBytes               Int
+  moderationStatus        ModerationStatus       @default(not_required)
+  moderationReason        String?
+  reviewedById            Int?
+  reviewedAt              DateTime?
+  createdAt               DateTime               @default(now())
+  updatedAt               DateTime               @updatedAt
 
   user       User  @relation(fields: [userId], references: [id])
   reviewedBy User? @relation("DocumentReviewedBy", fields: [reviewedById], references: [id])
@@ -290,6 +307,12 @@ model PickupPoint {
   id           Int      @id @default(autoincrement())
   name         String
   address      String?
+  addressCity  String?
+  addressState String?
+  cep          String?
+  street       String?
+  number       String?
+  neighborhood String?
   latitude     Float?
   longitude    Float?
   type         TripType @default(ida)
@@ -299,10 +322,11 @@ model PickupPoint {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  city         City          @relation(fields: [cityId], references: [id])
-  university   University?   @relation(fields: [universityId], references: [id])
+  city         City             @relation(fields: [cityId], references: [id])
+  university   University?      @relation(fields: [universityId], references: [id])
   routePoints  RoutePoint[]
   reservations Reservation[]
+  trips        TripOccurrence[]
 
   @@index([cityId])
   @@index([type])
@@ -310,15 +334,17 @@ model PickupPoint {
 }
 
 model Vehicle {
-  id          Int      @id @default(autoincrement())
-  plate       String   @unique
-  name        String?
-  model       String?
-  capacity    Int
-  active      Boolean  @default(true)
-  cityId      Int
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  maintenanceBlocked Boolean    @default(false)
+  operatedRuns       RouteRun[]
+  id                 Int        @id @default(autoincrement())
+  plate              String     @unique
+  name               String?
+  model              String?
+  capacity           Int
+  active             Boolean    @default(true)
+  cityId             Int
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
 
   city               City                @relation(fields: [cityId], references: [id])
   routes             TransportRoute[]
@@ -339,28 +365,33 @@ model Schedule {
   university   University?      @relation(fields: [universityId], references: [id])
   routes       TransportRoute[]
   reservations Reservation[]
+  trips        TripOccurrence[]
 
   @@index([type])
   @@index([universityId])
 }
 
 model TransportRoute {
-  id          Int      @id @default(autoincrement())
-  name        String
-  cityId      Int
-  scheduleId  Int
-  vehicleId   Int?
-  driverId    Int?
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  runs            RouteRun[]
+  agreementShares AgreementRouteShare[]
+  id              Int                   @id @default(autoincrement())
+  name            String
+  cityId          Int
+  scheduleId      Int
+  vehicleId       Int?
+  driverId        Int?
+  active          Boolean               @default(true)
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
 
-  city         City          @relation(fields: [cityId], references: [id])
-  schedule     Schedule      @relation(fields: [scheduleId], references: [id])
-  vehicle      Vehicle?      @relation(fields: [vehicleId], references: [id])
-  driver       User?         @relation("RouteDriver", fields: [driverId], references: [id])
-  points       RoutePoint[]
-  reservations Reservation[]
+  city           City                 @relation(fields: [cityId], references: [id])
+  schedule       Schedule             @relation(fields: [scheduleId], references: [id])
+  vehicle        Vehicle?             @relation(fields: [vehicleId], references: [id])
+  driver         User?                @relation("RouteDriver", fields: [driverId], references: [id])
+  points         RoutePoint[]
+  reservations   Reservation[]
+  trips          TripOccurrence[]
+  capacityStates RouteCapacityState[]
 
   @@index([cityId])
   @@index([scheduleId])
@@ -387,9 +418,11 @@ model Reservation {
   routeId       Int?
   pickupPointId Int?
   dayOfWeek     String?
+  weeklyGroupId String?
   status        ReservationStatus @default(pending)
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
+  trips         TripOccurrence[]
 
   user        User            @relation(fields: [userId], references: [id])
   schedule    Schedule        @relation(fields: [scheduleId], references: [id])
@@ -401,6 +434,51 @@ model Reservation {
   @@index([routeId])
   @@index([status])
   @@index([dayOfWeek])
+}
+
+// A weekly Reservation is the fixed plan. Attendance belongs to one dated trip.
+model TripOccurrence {
+  userCityIdSnapshot Int?
+  boarding           BoardingRecord?
+  id                 Int               @id @default(autoincrement())
+  reservationId      Int
+  serviceDate        String
+  departureAt        DateTime
+  dayOfWeek          String
+  status             ReservationStatus @default(confirmed)
+  userId             Int
+  scheduleId         Int
+  routeId            Int?
+  pickupPointId      Int?
+  changedAt          DateTime?
+  changeReason       String?
+  isRegular          Boolean           @default(true)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  reservation Reservation     @relation(fields: [reservationId], references: [id])
+  user        User            @relation(fields: [userId], references: [id])
+  schedule    Schedule        @relation(fields: [scheduleId], references: [id])
+  route       TransportRoute? @relation(fields: [routeId], references: [id])
+  pickupPoint PickupPoint?    @relation(fields: [pickupPointId], references: [id])
+
+  @@unique([reservationId, serviceDate])
+  @@index([serviceDate, routeId, status])
+  @@index([userId, serviceDate])
+}
+
+model RouteCapacityState {
+  id           Int      @id @default(autoincrement())
+  routeId      Int
+  serviceDate  String
+  fingerprint  String
+  currentCount Int
+  capacity     Int
+  updatedAt    DateTime @updatedAt
+
+  route TransportRoute @relation(fields: [routeId], references: [id])
+
+  @@unique([routeId, serviceDate])
 }
 
 model MaintenanceTicket {
@@ -470,4 +548,116 @@ model AuditLog {
   @@index([cityId])
   @@index([action])
   @@index([createdAt])
+}
+
+model RouteRun {
+  id                 Int              @id @default(autoincrement())
+  routeId            Int
+  serviceDate        String
+  driverId           Int?
+  vehicleId          Int?
+  boardingState      String           @default("pending")
+  openedAt           DateTime?
+  closedAt           DateTime?
+  delayMinutes       Int              @default(0)
+  delayNote          String?
+  substitutionReason String?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  route              TransportRoute   @relation(fields: [routeId], references: [id])
+  driver             User?            @relation(fields: [driverId], references: [id])
+  vehicle            Vehicle?         @relation(fields: [vehicleId], references: [id])
+  boardings          BoardingRecord[]
+
+  @@unique([routeId, serviceDate])
+}
+
+model Suspension {
+  id        Int      @id @default(autoincrement())
+  cityId    Int
+  startsOn  String
+  endsOn    String
+  routeIds  Json     @default("[]")
+  reason    String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  city      City     @relation(fields: [cityId], references: [id])
+
+  @@index([cityId, startsOn, endsOn])
+}
+
+model BoardingRecord {
+  id            Int            @id @default(autoincrement())
+  tripId        Int            @unique
+  runId         Int
+  recordedById  Int
+  method        String
+  justification String?
+  createdAt     DateTime       @default(now())
+  trip          TripOccurrence @relation(fields: [tripId], references: [id])
+  run           RouteRun       @relation(fields: [runId], references: [id])
+  recordedBy    User           @relation(fields: [recordedById], references: [id])
+}
+
+model StudentRequest {
+  id           Int       @id @default(autoincrement())
+  userId       Int
+  cityId       Int
+  targetCityId Int?
+  kind         String
+  proposedData Json
+  status       String    @default("pending")
+  reviewNote   String?
+  reviewedById Int?
+  createdAt    DateTime  @default(now())
+  reviewedAt   DateTime?
+  user         User      @relation(fields: [userId], references: [id])
+
+  @@index([cityId, status])
+  @@index([targetCityId, status])
+}
+
+model EnrollmentPeriod {
+  id           Int                     @id @default(autoincrement())
+  cityId       Int
+  name         String
+  startsOn     String
+  dueOn        String
+  createdAt    DateTime                @default(now())
+  city         City                    @relation(fields: [cityId], references: [id])
+  requirements EnrollmentRequirement[]
+}
+
+model EnrollmentRequirement {
+  id              Int              @id @default(autoincrement())
+  periodId        Int
+  userId          Int
+  status          String           @default("pending")
+  overdueNotified Boolean          @default(false)
+  period          EnrollmentPeriod @relation(fields: [periodId], references: [id])
+  user            User             @relation(fields: [userId], references: [id])
+  documents       UserDocument[]
+
+  @@unique([periodId, userId])
+}
+
+model AgreementRouteShare {
+  id          Int            @id @default(autoincrement())
+  agreementId Int
+  routeId     Int
+  agreement   CityAgreement  @relation(fields: [agreementId], references: [id])
+  route       TransportRoute @relation(fields: [routeId], references: [id])
+
+  @@unique([agreementId, routeId])
+}
+
+model PasswordReset {
+  id        Int       @id @default(autoincrement())
+  userId    Int
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id])
 }

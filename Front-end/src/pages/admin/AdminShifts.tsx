@@ -98,8 +98,8 @@ export default function AdminShifts({ adminCity, adminState }: Props) {
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label className="text-xs">Saída</Label>
-                  <Input
+                  <Label htmlFor="field-adminshifts-1" className="text-xs">Saída</Label>
+                  <Input id="field-adminshifts-1"
                     type="time"
                     value={d.dep}
                     onChange={(e) =>
@@ -111,8 +111,8 @@ export default function AdminShifts({ adminCity, adminState }: Props) {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs">Volta</Label>
-                  <Input
+                  <Label htmlFor="field-adminshifts-2" className="text-xs">Volta</Label>
+                  <Input id="field-adminshifts-2"
                     type="time"
                     value={d.ret}
                     onChange={(e) =>

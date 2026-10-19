@@ -1,6 +1,5 @@
 import { NotificationType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
-import { sendPushToUser } from "../services/pushService";
 import { createNotification } from "../services/notificationService";
 
 type PushTarget = "all" | "student" | "driver" | "admin";
@@ -8,7 +7,7 @@ type PushTarget = "all" | "student" | "driver" | "admin";
 function getDefaultLinkByRole(role: string) {
   if (role === "student") return "/aluno/notificacoes";
   if (role === "driver") return "/motorista/notificacoes";
-  if (role === "admin") return "/admin/push";
+  if (role === "admin") return "/admin/notificacoes";
   return "/";
 }
 
@@ -24,7 +23,8 @@ export async function sendPush(req: any, res: any) {
   const authenticatedUser = req.user;
   const adminCityId = authenticatedUser?.cityId ? Number(authenticatedUser.cityId) : null;
 
-  if (!title || !message) return res.status(400).json({ error: "Título e mensagem são obrigatórios" });
+  if (!title || !message || title.length > 120 || message.length > 2000) return res.status(400).json({ error: "Informe título de até 120 caracteres e mensagem de até 2000 caracteres" });
+  if (!["all", "student", "driver", "admin"].includes(req.body?.target ?? "all")) return res.status(400).json({ error: "Público inválido" });
   if (!adminCityId) return res.status(403).json({ error: "Administrador sem cidade vinculada." });
 
   const where: any = { status: "active", cityId: adminCityId };
@@ -76,12 +76,6 @@ export async function sendPush(req: any, res: any) {
         },
       });
 
-      try {
-        await sendPushToUser(user.id, { title, body: message, url: link });
-      } catch (pushError) {
-        console.error("Erro ao enviar push web, notificação interna criada", pushError);
-      }
-
       sent += 1;
       recipients.push({ id: user.id, role: user.role, email: user.email, cityId: user.cityId });
       return notification;
@@ -104,11 +98,12 @@ export async function sendPush(req: any, res: any) {
     },
   });
 
-  return res.json({ success: true, sent, log, recipients });
+  return res.json({ success: sent === users.length, sent, failed: users.length - sent, log, recipients });
 }
 
 export async function getPushHistory(req: any, res: any) {
   const authenticatedUser = req.user;
+  if (!authenticatedUser?.cityId) return res.status(403).json({ error: "Administrador sem cidade vinculada." });
   const where: any = {};
   if (authenticatedUser?.cityId) where.cityId = authenticatedUser.cityId;
 

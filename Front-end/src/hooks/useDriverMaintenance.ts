@@ -1,4 +1,6 @@
 import { useEffect, useMemo } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { transportDate } from "@/lib/tripDate";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { socket } from "@/services/socket";
@@ -14,7 +16,8 @@ export interface DriverRoute {
   vehicle?: { id: number; name?: string | null; model?: string | null; plate: string; capacity: number; active?: boolean } | null;
   city?: { name: string; state: string } | null;
   points?: { pickupPoint?: { name: string; address?: string | null } }[];
-  reservations?: unknown[];
+  currentCount?: number;
+  reservations?: { status: string }[];
 }
 
 export interface MaintenanceTicket {
@@ -30,7 +33,6 @@ export interface MaintenanceTicket {
   vehicle?: { id: number; plate: string; model?: string | null; name?: string | null } | null;
 }
 
-const QUERY_KEY = ["driver-maintenance"] as const;
 
 function normalizeTicketResponse(payload: any): MaintenanceTicket[] {
   const list = payload?.data ?? payload ?? [];
@@ -61,13 +63,18 @@ async function fetchDriverMaintenance() {
 }
 
 export function useDriverMaintenance() {
+  const { user } = useAuth();
+  const date = transportDate();
+  const QUERY_KEY = useMemo(() => ["driver-maintenance", user?.id, date] as const, [user?.id, date]);
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: QUERY_KEY,
     queryFn: fetchDriverMaintenance,
+    enabled: user?.role === "driver" && !user.mustChangePassword,
     staleTime: 45_000,
     gcTime: 5 * 60_000,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true,
+    refetchInterval: 30000,
   });
 
   const mutation = useMutation({
@@ -110,7 +117,7 @@ export function useDriverMaintenance() {
       socket.off("reservation:created", handleRoutes);
       socket.off("reservation:canceled", handleRoutes);
     };
-  }, [queryClient]);
+  }, [queryClient, QUERY_KEY]);
 
   const routes = query.data?.routes ?? [];
   const tickets = query.data?.tickets ?? [];
@@ -120,7 +127,7 @@ export function useDriverMaintenance() {
       if (!route.vehicle) return;
       const current = map.get(route.vehicle.id) ?? { ...route.vehicle, routes: [], passengers: 0 };
       current.routes.push(route);
-      current.passengers += route.reservations?.length ?? 0;
+      current.passengers += route.currentCount ?? route.reservations?.filter((item) => item.status === "confirmed").length ?? 0;
       map.set(route.vehicle.id, current);
     });
     return Array.from(map.values());

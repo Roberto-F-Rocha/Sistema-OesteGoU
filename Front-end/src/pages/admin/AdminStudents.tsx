@@ -1,3 +1,4 @@
+import PaginatedContent from "@/components/PaginatedContent";
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, GraduationCap, Search, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,10 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import PageHeader from "@/components/admin/PageHeader";
 import { api } from "@/lib/api";
+import TemporaryPassword from "@/components/admin/TemporaryPassword";
+import AccessibilityFields, { type AccessibilityData } from "@/components/AccessibilityFields";
+import { PriorityStatus } from "@/components/CapacityStatus";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 
 interface Props {
   adminCity: string;
@@ -21,6 +26,9 @@ interface Props {
 }
 
 interface AdminUser {
+  accessibilityCategories?: string[];
+  accessibilityNeeds?: string | null;
+  hasPriority?: boolean;
   id: number;
   nome: string;
   email: string;
@@ -57,6 +65,17 @@ export default function AdminStudents({ adminCity, adminState }: Props) {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [updatingId, setUpdatingId] = useState<number | null>(null);
+  const [editing, setEditing] = useState<AdminUser | null>(null);
+  const [accessibility, setAccessibility] = useState<AccessibilityData>({ accessibilityCategories: [], accessibilityNeeds: "" });
+  const [savingAccessibility, setSavingAccessibility] = useState(false);
+
+  async function saveAccessibility() {
+    if (!editing) return;
+    setSavingAccessibility(true);
+    try { await api.patch(`/admin/students/${editing.id}/accessibility`, accessibility); setEditing(null); await loadStudents(); toast({ title: "Acessibilidade atualizada" }); }
+    catch { toast({ title: "Não foi possível atualizar a acessibilidade", variant: "destructive" }); }
+    finally { setSavingAccessibility(false); }
+  }
 
   async function loadStudents() {
     try {
@@ -130,6 +149,8 @@ export default function AdminStudents({ adminCity, adminState }: Props) {
 
     return (
       <div className="flex justify-end gap-2">
+        {student.status === "active" && <TemporaryPassword userId={student.id} />}
+        {student.accessibilityCategories !== undefined && <Button variant="outline" size="sm" onClick={() => { setEditing(student); setAccessibility({ accessibilityCategories: student.accessibilityCategories ?? [], accessibilityNeeds: student.accessibilityNeeds ?? "" }); }}>Apoio no transporte</Button>}
         {student.status === "pending" && (
           <Button
             variant="default"
@@ -243,13 +264,14 @@ export default function AdminStudents({ adminCity, adminState }: Props) {
                   </TableCell>
                 </TableRow>
               ) : (
-                filteredStudents.map((student) => (
+                <PaginatedContent label="Alunos" resetKey={query} pageSize={10} table colSpan={5}>{filteredStudents.map((student) => (
                   <TableRow key={student.id}>
                     <TableCell>
                       <div>
                         <p className="font-medium text-foreground">
                           {student.nome}
                         </p>
+                        <PriorityStatus hasPriority={student.hasPriority} />
                         <p className="text-xs text-muted-foreground">
                           CPF: {student.cpf ?? "Não informado"}
                         </p>
@@ -288,12 +310,13 @@ export default function AdminStudents({ adminCity, adminState }: Props) {
                       {renderActions(student)}
                     </TableCell>
                   </TableRow>
-                ))
+                ))}</PaginatedContent>
               )}
             </TableBody>
           </Table>
         </div>
       </div>
+      <Dialog open={!!editing} onOpenChange={(open) => { if (!open && !savingAccessibility) setEditing(null); }}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>Acessibilidade de {editing?.nome}</DialogTitle><DialogDescription>Cadastro restrito à administração do município do aluno.</DialogDescription></DialogHeader><AccessibilityFields value={accessibility} onChange={setAccessibility} disabled={savingAccessibility} id="admin-accessibility" /><Button disabled={savingAccessibility} onClick={() => void saveAccessibility()}>{savingAccessibility ? "Salvando..." : "Salvar"}</Button></DialogContent></Dialog>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { NotificationType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
-import { emitToAdmins, emitToUser, emitToCity } from "../lib/socket";
+import { emitToUser, emitToCityAdmins } from "../lib/socket";
 import { createNotification } from "../services/notificationService";
 import { createAuditLog, getRequestAuditData } from "../utils/audit";
 
@@ -98,7 +98,6 @@ async function notifyUser(
     metadata,
   });
 
-  emitToUser(userId, "notification:new", notification);
 
   return notification;
 }
@@ -202,7 +201,8 @@ export async function createMaintenanceTicket(req, res) {
       });
     }
 
-    const ticket = await prisma.maintenanceTicket.create({
+    const ticket = await prisma.$transaction(async (tx) => {
+    const ticket = await tx.maintenanceTicket.create({
       data: {
         vehicleId: vehicle.id,
         cityId: vehicle.cityId,
@@ -212,6 +212,9 @@ export async function createMaintenanceTicket(req, res) {
         severity,
       },
       include: includeTicketRelations,
+    });
+    if (severity === "high") await tx.vehicle.update({ where: { id: vehicle.id }, data: { maintenanceBlocked: true } });
+    return ticket;
     });
 
     const payload = normalizeTicket(ticket);
@@ -230,8 +233,7 @@ export async function createMaintenanceTicket(req, res) {
 
     await notifyCityAdmins(ticket.cityId, payload);
 
-    emitToAdmins("maintenance:ticket-created", payload);
-    emitToCity(ticket.cityId, "maintenance:ticket-created", payload);
+    emitToCityAdmins(ticket.cityId, "maintenance:ticket-created", payload);
     emitToUser(user.id, "maintenance:ticket-created", payload);
 
     await createAuditLog({
@@ -461,12 +463,17 @@ export async function updateMaintenanceTicket(req, res) {
       data.resolvedAt = null;
     }
 
-    const ticket = await prisma.maintenanceTicket.update({
+    const ticket = await prisma.$transaction(async (tx) => {
+    const ticket = await tx.maintenanceTicket.update({
       where: {
         id,
       },
       data,
       include: includeTicketRelations,
+    });
+    const blocking = await tx.maintenanceTicket.count({ where: { vehicleId: ticket.vehicleId, severity: "high", status: { in: ["open", "in_progress"] } } });
+    await tx.vehicle.update({ where: { id: ticket.vehicleId }, data: { maintenanceBlocked: blocking > 0 } });
+    return ticket;
     });
 
     const payload = normalizeTicket(ticket);
@@ -487,8 +494,7 @@ export async function updateMaintenanceTicket(req, res) {
     );
 
     emitToUser(ticket.openedById, "maintenance:ticket-updated", payload);
-    emitToCity(ticket.cityId, "maintenance:ticket-updated", payload);
-    emitToAdmins("maintenance:ticket-updated", payload);
+    emitToCityAdmins(ticket.cityId, "maintenance:ticket-updated", payload);
 
     await createAuditLog({
       userId: user.id,

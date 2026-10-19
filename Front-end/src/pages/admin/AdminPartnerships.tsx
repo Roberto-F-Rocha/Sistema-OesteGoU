@@ -1,3 +1,6 @@
+import DisclosureSection from "@/components/DisclosureSection";
+import PaginatedContent from "@/components/PaginatedContent";
+import SearchSelect from "@/components/SearchSelect";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, BarChart3, Bus, CheckCircle2, Building2, Clock, Link2, MessageSquareWarning, Plus, RefreshCw, Users, XCircle } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
@@ -10,10 +13,12 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
+import AgreementRoutes from "@/components/admin/AgreementRoutes";
 
 type CityInfo = { id: number; name: string; state: string };
 
 type Agreement = {
+  shares?: { routeId: number; route: { cityId: number } }[];
   id: number;
   title?: string | null;
   description?: string | null;
@@ -91,9 +96,9 @@ function cityLabel(city?: CityInfo | null) {
 function StatCard({ title, value, icon: Icon, description, tone = "primary" }: { title: string; value: number; icon: typeof Users; description?: string; tone?: "primary" | "success" | "warning" | "info" }) {
   const toneClass = {
     primary: "text-primary bg-primary/10 border-primary/20",
-    success: "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
-    warning: "text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20",
-    info: "text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/20",
+    success: "text-emerald-800 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
+    warning: "text-amber-800 dark:text-amber-400 bg-amber-500/10 border-amber-500/20",
+    info: "text-sky-800 dark:text-sky-400 bg-sky-500/10 border-sky-500/20",
   }[tone];
 
   return (
@@ -125,7 +130,7 @@ export default function AdminPartnerships() {
   const [cities, setCities] = useState<CityInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [form, setForm] = useState({ partnerCityId: "", title: "", description: "" });
+  const [form, setForm] = useState({ partnerCityId: "", title: "", description: "", startsAt: "", endsAt: "" });
 
   const partnership = analytics?.partnership;
 
@@ -167,9 +172,11 @@ export default function AdminPartnerships() {
         partnerCityId: Number(form.partnerCityId),
         title: form.title || "Vínculo de transporte universitário",
         description: form.description || undefined,
+        startsAt: form.startsAt ? `${form.startsAt}T00:00:00-03:00` : undefined,
+        endsAt: form.endsAt ? `${form.endsAt}T23:59:59-03:00` : undefined,
       });
       toast({ title: "Solicitação enviada", description: "O vínculo foi enviado para análise." });
-      setForm({ partnerCityId: "", title: "", description: "" });
+      setForm({ partnerCityId: "", title: "", description: "", startsAt: "", endsAt: "" });
       await loadData();
     } catch (error: any) {
       toast({ title: "Erro ao solicitar vínculo", description: error?.response?.data?.error ?? "Não foi possível criar a solicitação.", variant: "destructive" });
@@ -265,20 +272,17 @@ export default function AdminPartnerships() {
           </div>
           <div className="space-y-3">
             <div className="space-y-2">
-              <Label>Cidade parceira</Label>
-              <select value={form.partnerCityId} onChange={(event) => setForm((current) => ({ ...current, partnerCityId: event.target.value }))} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
-                <option value="">Selecione...</option>
-                {cities.map((city) => <option key={city.id} value={city.id}>{city.name}/{city.state}</option>)}
-              </select>
+              <SearchSelect id="agreement-city" label="Cidade parceira" value={form.partnerCityId} onChange={(partnerCityId) => setForm((current) => ({ ...current, partnerCityId }))} required options={cities.filter((city) => city.id !== adminCityId).map((city) => ({ value: String(city.id), label: city.name + " / " + city.state }))} />
             </div>
             <div className="space-y-2">
-              <Label>Título</Label>
-              <Input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} placeholder="Convênio de transporte universitário" />
+              <Label htmlFor="field-adminpartnerships-1">Título</Label>
+              <Input id="field-adminpartnerships-1" value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} placeholder="Convênio de transporte universitário" />
             </div>
             <div className="space-y-2">
               <Label>Descrição</Label>
               <textarea value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} placeholder="Descreva o motivo da parceria..." className="min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" />
             </div>
+            <div className="grid grid-cols-2 gap-2"><div><Label htmlFor="agreement-start">Início (opcional)</Label><Input id="agreement-start" type="date" value={form.startsAt} onChange={(event) => setForm((current) => ({ ...current, startsAt: event.target.value }))} /></div><div><Label htmlFor="agreement-end">Fim do período</Label><Input id="agreement-end" type="date" value={form.endsAt} min={form.startsAt} onChange={(event) => setForm((current) => ({ ...current, endsAt: event.target.value }))} /></div></div><p className="text-xs text-muted-foreground">Renovação automática ao fim do período, até um município encerrar. Sem término informado, a vigência permanece aberta.</p>
             <Button className="w-full" onClick={createAgreement} disabled={submitting}>{submitting ? "Enviando..." : "Solicitar vínculo"}</Button>
           </div>
         </div>
@@ -301,7 +305,7 @@ export default function AdminPartnerships() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {agreements.map((agreement) => (
+                  {<PaginatedContent label="Acordos entre municípios" pageSize={10} table colSpan={5}>{agreements.map((agreement) => (
                     <TableRow key={agreement.id}>
                       <TableCell>
                         <p className="font-medium text-foreground">{cityLabel(agreement.requesterCity)} ↔ {cityLabel(agreement.partnerCity)}</p>
@@ -310,9 +314,9 @@ export default function AdminPartnerships() {
                       <TableCell><Badge variant={agreement.status === "active" ? "default" : agreement.status === "rejected" ? "destructive" : "secondary"}>{statusLabel[agreement.status] ?? agreement.status}</Badge></TableCell>
                       <TableCell className="text-sm text-muted-foreground">{agreement.requestedBy?.nome ?? "Não informado"}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">{agreement.createdAt ? new Date(agreement.createdAt).toLocaleDateString("pt-BR") : "-"}</TableCell>
-                      <TableCell className="text-right"><div className="flex justify-end gap-2">{renderAgreementActions(agreement)}</div></TableCell>
+                      <TableCell className="text-right"><div className="flex flex-wrap justify-end gap-2">{["pending", "active"].includes(agreement.status) && <AgreementRoutes agreementId={agreement.id} selected={(agreement.shares ?? []).filter((share) => share.route.cityId === adminCityId).map((share) => share.routeId)} onSaved={loadData} />}{renderAgreementActions(agreement)}</div></TableCell>
                     </TableRow>
-                  ))}
+                  ))}</PaginatedContent>}
                 </TableBody>
               </Table>
             </div>
@@ -320,14 +324,14 @@ export default function AdminPartnerships() {
         </div>
       </section>
 
-      <section className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+      <DisclosureSection title="Indicadores por município"><section className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <MetricTable title="Alunos por cidade" icon={Users} data={partnership?.studentsByCity ?? []} />
         <MetricTable title="Motoristas por cidade" icon={Users} data={partnership?.driversByCity ?? []} />
         <MetricTable title="Ônibus ofertados por cidade" icon={Bus} data={partnership?.vehiclesByCity ?? []} />
         <MetricTable title="Rotas por cidade" icon={BarChart3} data={partnership?.routesByCity ?? []} />
-      </section>
+      </section></DisclosureSection>
 
-      <section className="rounded-2xl border border-border bg-card p-5 space-y-4">
+      <DisclosureSection title="Demanda por cidade e turno"><section className="rounded-2xl border border-border bg-card p-5 space-y-4">
         <div>
           <h2 className="font-heading font-semibold text-foreground flex items-center gap-2"><Clock className="w-5 h-5 text-primary" /> Alunos por cidade, dia e turno</h2>
           <p className="text-xs text-muted-foreground">Ajuda a entender demanda por município e período.</p>
@@ -337,28 +341,28 @@ export default function AdminPartnerships() {
             <Table className="min-w-[720px]">
               <TableHeader><TableRow><TableHead>Cidade</TableHead><TableHead>Dia</TableHead><TableHead>Turno</TableHead><TableHead className="text-right">Alunos</TableHead></TableRow></TableHeader>
               <TableBody>
-                {partnership?.studentsByCityAndShift.map((row, index) => (
+                {<PaginatedContent label="Demanda por cidade e turno" pageSize={10} table colSpan={4}>{partnership?.studentsByCityAndShift.map((row, index) => (
                   <TableRow key={`${row.cityId}-${row.dayOfWeek}-${row.shift}-${index}`}>
                     <TableCell>{cityLabel(row.city)}</TableCell>
                     <TableCell>{row.dayOfWeek}</TableCell>
                     <TableCell><Badge variant="secondary">{shiftLabel[row.shift] ?? row.shift}</Badge></TableCell>
                     <TableCell className="text-right font-semibold">{row.total}</TableCell>
                   </TableRow>
-                ))}
+                ))}</PaginatedContent>}
               </TableBody>
             </Table>
           </div>
         )}
-      </section>
+      </section></DisclosureSection>
 
-      <section className="rounded-2xl border border-border bg-card p-5 space-y-4">
+      <DisclosureSection title="Demanda e ocupação das rotas"><section className="rounded-2xl border border-border bg-card p-5 space-y-4">
         <div>
-          <h2 className="font-heading font-semibold text-foreground flex items-center gap-2"><AlertTriangle className="w-5 h-5 text-amber-600" /> Ranking de maior carga</h2>
+          <h2 className="font-heading font-semibold text-foreground flex items-center gap-2"><AlertTriangle className="w-5 h-5 text-amber-800 dark:text-amber-300" /> Ranking de maior carga</h2>
           <p className="text-xs text-muted-foreground">Rotas com maior volume por dia e turno, incluindo composição por cidade.</p>
         </div>
         {(partnership?.loadRanking?.length ?? 0) === 0 ? <EmptyState text="Ainda não há ranking de carga." /> : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {partnership?.loadRanking.map((item, index) => {
+            {<PaginatedContent label="Rotas com maior ocupação" pageSize={4}>{partnership?.loadRanking.map((item, index) => {
               const capacity = item.vehicle?.capacity ?? 0;
               const over = capacity > 0 && item.totalStudents > capacity;
               return (
@@ -376,19 +380,19 @@ export default function AdminPartnerships() {
                   </div>
                 </div>
               );
-            })}
+            })}</PaginatedContent>}
           </div>
         )}
-      </section>
+      </section></DisclosureSection>
 
-      <section className="rounded-2xl border border-border bg-card p-5 space-y-4">
+      <DisclosureSection title="Histórico de avisos"><section className="rounded-2xl border border-border bg-card p-5 space-y-4">
         <div>
           <h2 className="font-heading font-semibold text-foreground flex items-center gap-2"><MessageSquareWarning className="w-5 h-5 text-primary" /> Alertas e superlotação</h2>
           <p className="text-xs text-muted-foreground">Notificações críticas da sua cidade e cidades parceiras.</p>
         </div>
         {(partnership?.recentNotifications?.length ?? 0) === 0 ? <EmptyState text="Nenhum alerta recente." /> : (
           <div className="space-y-2">
-            {partnership?.recentNotifications.map((notification) => (
+            {<PaginatedContent label="Avisos das parcerias" pageSize={4}>{partnership?.recentNotifications.map((notification) => (
               <div key={notification.id} className="rounded-xl border border-border bg-background/50 p-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -396,13 +400,13 @@ export default function AdminPartnerships() {
                     <p className="text-sm text-muted-foreground">{notification.message}</p>
                     <p className="text-xs text-muted-foreground mt-1">{notification.user?.nome ?? "Usuário"} · {cityLabel(notification.user?.city)} {notification.createdAt ? `· ${new Date(notification.createdAt).toLocaleString("pt-BR")}` : ""}</p>
                   </div>
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <AlertTriangle className="w-4 h-4 text-amber-800 dark:text-amber-300 shrink-0" />
                 </div>
               </div>
-            ))}
+            ))}</PaginatedContent>}
           </div>
         )}
-      </section>
+      </section></DisclosureSection>
     </div>
   );
 }
@@ -413,7 +417,7 @@ function MetricTable({ title, icon: Icon, data }: { title: string; icon: typeof 
       <h2 className="font-heading font-semibold text-foreground flex items-center gap-2"><Icon className="w-5 h-5 text-primary" /> {title}</h2>
       {data.length === 0 ? <EmptyState text="Nenhum dado encontrado." /> : (
         <div className="space-y-2">
-          {data.map((item) => (
+          {<PaginatedContent label={title} pageSize={4}>{data.map((item) => (
             <div key={`${title}-${item.cityId}`} className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background/50 px-3 py-2">
               <div>
                 <p className="font-medium text-foreground">{cityLabel(item.city)}</p>
@@ -421,7 +425,7 @@ function MetricTable({ title, icon: Icon, data }: { title: string; icon: typeof 
               </div>
               <p className="text-xl font-heading font-bold text-foreground">{item.total}</p>
             </div>
-          ))}
+          ))}</PaginatedContent>}
         </div>
       )}
     </div>

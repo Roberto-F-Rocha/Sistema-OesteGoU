@@ -1,3 +1,4 @@
+import PaginatedContent from "@/components/PaginatedContent";
 import { useEffect, useMemo, useState } from "react";
 import { MapPin, Pencil, Plus } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
@@ -9,6 +10,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import AddressFields from "@/components/AddressFields";
+import { type AddressData } from "@/lib/locations";
 
 interface Props {
   adminCity: string;
@@ -21,6 +24,7 @@ interface University {
 }
 
 interface PickupPoint {
+  addressCity?: string; addressState?: string; cep?: string; street?: string; number?: string; neighborhood?: string;
   id: number;
   name: string;
   address?: string | null;
@@ -48,6 +52,8 @@ export default function AdminPickupPoints({ adminCity, adminState }: Props) {
   const [open, setOpen] = useState(false);
   const [filterType, setFilterType] = useState<"todos" | "ida" | "volta">("todos");
   const [form, setForm] = useState(emptyForm);
+  const blankAddress = (): AddressData => ({ city: adminCity, state: adminState, cep: "", street: "", number: "", neighborhood: "" });
+  const [location, setLocation] = useState<AddressData>(blankAddress);
 
   async function loadData() {
     try {
@@ -85,6 +91,7 @@ export default function AdminPickupPoints({ adminCity, adminState }: Props) {
 
   function resetForm(type: "ida" | "volta" = "ida") {
     setForm({ ...emptyForm, type });
+    setLocation(blankAddress());
   }
 
   function openCreate(type: "ida" | "volta" = "ida") {
@@ -93,6 +100,7 @@ export default function AdminPickupPoints({ adminCity, adminState }: Props) {
   }
 
   function handleEdit(point: PickupPoint) {
+    setLocation({ city: point.addressCity ?? adminCity, state: point.addressState ?? adminState, cep: point.cep ?? "", street: point.street ?? "", number: point.number ?? "", neighborhood: point.neighborhood ?? "" });
     setForm({
       id: point.id,
       name: point.name,
@@ -117,8 +125,9 @@ export default function AdminPickupPoints({ adminCity, adminState }: Props) {
     }
 
     const payload = {
+      addressCity: location.city, addressState: location.state, cep: location.cep || null, street: location.street || null, number: location.number || null, neighborhood: location.neighborhood || null,
       name: form.name,
-      address: form.address || undefined,
+      address: form.address.trim() || null,
       type: form.type,
       universityId: form.type === "volta" ? Number(form.universityId) : undefined,
       active: form.active,
@@ -211,23 +220,23 @@ export default function AdminPickupPoints({ adminCity, adminState }: Props) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredPoints.map((point) => (
+                {<PaginatedContent label="Pontos de embarque" pageSize={10} table colSpan={6}>{filteredPoints.map((point) => (
                   <TableRow key={point.id}>
                     <TableCell>
                       <p className="font-medium text-foreground">{point.name}</p>
-                      <p className="text-xs text-muted-foreground">{point.address || "Sem endereço complementar"}</p>
+                      <p className="text-xs text-muted-foreground">{[point.street, point.number, point.neighborhood, point.addressCity && `${point.addressCity}/${point.addressState}`, point.cep, point.address].filter(Boolean).join(" · ") || "Sem endereço complementar"}</p>
                     </TableCell>
                     <TableCell>{point.type === "volta" ? "Volta" : "Ida"}</TableCell>
                     <TableCell>{point.type === "volta" ? point.university?.name ?? "Não informada" : "Não se aplica"}</TableCell>
                     <TableCell>{point.city ? `${point.city.name} / ${point.city.state}` : `${adminCity} / ${adminState}`}</TableCell>
                     <TableCell>{point.active ? "Ativo" : "Inativo"}</TableCell>
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="sm" onClick={() => handleEdit(point)}>
+                      <Button variant="ghost" size="sm" aria-label={`Editar ponto ${point.name}`} onClick={() => handleEdit(point)}>
                         <Pencil className="w-4 h-4" />
                       </Button>
                     </TableCell>
                   </TableRow>
-                ))}
+                ))}</PaginatedContent>}
               </TableBody>
             </Table>
           </div>
@@ -243,11 +252,12 @@ export default function AdminPickupPoints({ adminCity, adminState }: Props) {
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <AddressFields value={location} onChange={setLocation} idPrefix="point-" title="Localização do ponto" />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2 sm:col-span-2">
-                <Label>Tipo do ponto</Label>
-                <select
+                <Label htmlFor="field-adminpickuppoints-1">Tipo do ponto</Label>
+                <select id="field-adminpickuppoints-1"
                   className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                   value={form.type}
                   onChange={(e) => setForm((state) => ({ ...state, type: e.target.value as "ida" | "volta", universityId: e.target.value === "ida" ? "" : state.universityId }))}
@@ -258,8 +268,8 @@ export default function AdminPickupPoints({ adminCity, adminState }: Props) {
               </div>
 
               <div className="space-y-2 sm:col-span-2">
-                <Label>Nome do ponto</Label>
-                <Input
+                <Label htmlFor="field-adminpickuppoints-2">Nome do ponto</Label>
+                <Input id="field-adminpickuppoints-2"
                   value={form.name}
                   onChange={(e) => setForm((state) => ({ ...state, name: e.target.value }))}
                   placeholder="Ex: Praça central, Portão principal..."
@@ -268,8 +278,8 @@ export default function AdminPickupPoints({ adminCity, adminState }: Props) {
               </div>
 
               <div className="space-y-2 sm:col-span-2">
-                <Label>Endereço / referência</Label>
-                <Input
+                <Label htmlFor="field-adminpickuppoints-3">Endereço / referência</Label>
+                <Input id="field-adminpickuppoints-3"
                   value={form.address}
                   onChange={(e) => setForm((state) => ({ ...state, address: e.target.value }))}
                   placeholder="Opcional"
@@ -278,8 +288,8 @@ export default function AdminPickupPoints({ adminCity, adminState }: Props) {
 
               {form.type === "volta" && (
                 <div className="space-y-2 sm:col-span-2">
-                  <Label>Universidade</Label>
-                  <select
+                  <Label htmlFor="field-adminpickuppoints-4">Universidade</Label>
+                  <select id="field-adminpickuppoints-4"
                     className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                     value={form.universityId}
                     onChange={(e) => setForm((state) => ({ ...state, universityId: e.target.value }))}
@@ -294,8 +304,8 @@ export default function AdminPickupPoints({ adminCity, adminState }: Props) {
               )}
 
               <div className="space-y-2 sm:col-span-2">
-                <Label>Status</Label>
-                <select
+                <Label htmlFor="field-adminpickuppoints-5">Status</Label>
+                <select id="field-adminpickuppoints-5"
                   className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                   value={String(form.active)}
                   onChange={(e) => setForm((state) => ({ ...state, active: e.target.value === "true" }))}
@@ -329,7 +339,7 @@ function SummaryCard({
   const toneClass = {
     default: "text-foreground",
     primary: "text-primary",
-    accent: "text-accent",
+    accent: "text-primary",
   }[tone];
 
   return (

@@ -1,3 +1,4 @@
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeftRight, Calendar, Clock, MapPin, Plus, School, Trash2, User, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -25,7 +26,8 @@ interface RouteItem {
     id: number;
     time: string;
     type: "ida" | "volta";
-    university?: { name: string } | null;
+    universityId?: number | null;
+    university?: { id: number; name: string } | null;
   };
   city?: { name: string; state: string } | null;
   driver?: { nome: string } | null;
@@ -47,7 +49,7 @@ interface Reservation {
 }
 
 type ShiftKey = "manha" | "tarde" | "noite";
-const DAYS = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+const DAYS = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
 const SHIFTS: Array<{ key: ShiftKey; label: string }> = [
   { key: "manha", label: "Manhã" },
   { key: "tarde", label: "Tarde" },
@@ -92,7 +94,7 @@ function autoPointId(points: PickupPoint[]) {
 }
 
 function statusMeta(status: ReservationStatus) {
-  if (status === "confirmed") return { label: "Confirmado", className: "border-emerald-500/30 text-emerald-600 dark:text-emerald-400" };
+  if (status === "confirmed") return { label: "Grade ativa", className: "border-emerald-500/30 text-emerald-800 dark:text-emerald-400" };
   if (status === "pending") return { label: "Aguardando confirmação", className: "border-amber-500/30 text-amber-700 dark:text-amber-300" };
   if (status === "canceled") return { label: "Não vou", className: "border-destructive/30 text-destructive" };
   return { label: "Ausente", className: "border-destructive/30 text-destructive" };
@@ -113,7 +115,7 @@ export default function StudentSchedules() {
     try {
       if (showLoading) setLoading(true);
       const [routesResponse, reservationsResponse] = await Promise.all([
-        api.get("/routes/available"),
+        api.get("/routes/available", { params: { scope: "weekly" } }),
         api.get("/my-reservations"),
       ]);
       setRoutes((routesResponse.data ?? []).filter((route: RouteItem) => route.active));
@@ -145,20 +147,19 @@ export default function StudentSchedules() {
   }, [scheduledReservations]);
 
   const universities = useMemo(
-    () => Array.from(new Set(routes.map(universityName))).sort((a, b) => a.localeCompare(b)),
+    () => Array.from(new Map(routes.filter((route) => route.schedule?.type === "volta" && route.schedule.university).map((route) => [String(route.schedule!.university!.id), route.schedule!.university!])).values()).sort((a, b) => a.name.localeCompare(b.name)),
     [routes],
   );
 
   const universityRoutes = useMemo(
-    () => routes.filter((route) => universityName(route) === form.university),
+    () => routes.filter((route) => String(route.schedule?.university?.id ?? route.schedule?.universityId ?? "") === form.university || route.schedule?.type === "ida" && !route.schedule.universityId && !route.schedule.university),
     [routes, form.university],
   );
 
   const availableShifts = useMemo(() => {
     if (!form.university) return [];
     return SHIFTS.filter((shift) =>
-      universityRoutes.some((route) => route.schedule?.type === "ida" && shiftFromTime(route.schedule?.time) === shift.key) &&
-      universityRoutes.some((route) => route.schedule?.type === "volta" && shiftFromTime(route.schedule?.time) === shift.key),
+      universityRoutes.some((route) => route.schedule?.type === "ida" && shiftFromTime(route.schedule?.time) === shift.key && universityRoutes.some((other) => other.schedule?.type === "volta" && other.schedule.time > route.schedule.time)),
     );
   }, [form.university, universityRoutes]);
 
@@ -166,11 +167,8 @@ export default function StudentSchedules() {
     (route) => route.schedule?.type === "ida" && shiftFromTime(route.schedule?.time) === form.shift,
   ), [universityRoutes, form.shift]);
 
-  const returnRoutes = useMemo(() => !form.shift ? [] : universityRoutes.filter(
-    (route) => route.schedule?.type === "volta" && shiftFromTime(route.schedule?.time) === form.shift,
-  ), [universityRoutes, form.shift]);
-
   const goingRoute = goingRoutes.find((route) => String(route.id) === form.goingRouteId) ?? goingRoutes[0] ?? null;
+  const returnRoutes = universityRoutes.filter((route) => route.schedule?.type === "volta" && goingRoute?.schedule && route.schedule.time > goingRoute.schedule.time);
   const returnRoute = returnRoutes.find((route) => String(route.id) === form.returnRouteId) ?? returnRoutes[0] ?? null;
   const goingPoints = routePoints(goingRoute, "ida");
   const returnPoints = routePoints(returnRoute, "volta");
@@ -187,7 +185,7 @@ export default function StudentSchedules() {
 
   function selectShift(shift: ShiftKey) {
     const going = universityRoutes.find((route) => route.schedule?.type === "ida" && shiftFromTime(route.schedule?.time) === shift);
-    const returning = universityRoutes.find((route) => route.schedule?.type === "volta" && shiftFromTime(route.schedule?.time) === shift);
+    const returning = universityRoutes.find((route) => route.schedule?.type === "volta" && going?.schedule && route.schedule.time > going.schedule.time);
     setForm((current) => ({
       ...current,
       shift,
@@ -211,7 +209,7 @@ export default function StudentSchedules() {
         going: { scheduleId: goingRoute.schedule.id, routeId: goingRoute.id, pickupPointId: goingPointId ? Number(goingPointId) : undefined },
         returning: { scheduleId: returnRoute.schedule.id, routeId: returnRoute.id, pickupPointId: returnPointId ? Number(returnPointId) : undefined },
       });
-      toast({ title: "Horário salvo", description: `${form.dayOfWeek} foi adicionado. Confirme sua presença antes de cada viagem.` });
+      toast({ title: "Horário salvo", description: `${form.dayOfWeek} foi adicionado à grade com presença automática. Informe ausências por data em Minha Viagem.` });
       setCreateOpen(false);
       setForm(emptyForm);
       await loadData(false);
@@ -223,10 +221,11 @@ export default function StudentSchedules() {
   }
 
   async function handleRemove(id: number) {
+    if (!window.confirm("Retirar este horário da grade semanal? Viagens dentro da última hora serão mantidas. Para faltar só em uma data, use Minha Viagem.")) return;
     try {
       setRemovingId(id);
-      await api.patch(`/reservations/${id}/cancel`);
-      toast({ title: "Horário removido" });
+      const { data } = await api.patch(`/reservations/${id}/remove-weekly`);
+      toast({ title: "Horário retirado da grade", description: data.lockedCount ? "Viagens dentro da última hora foram mantidas para respeitar o prazo de alteração." : "As próximas semanas não incluirão este horário." });
       await loadData(false);
     } catch (error: any) {
       toast({ title: "Erro ao remover", description: error?.response?.data?.error ?? "Não foi possível remover este horário.", variant: "destructive" });
@@ -247,7 +246,8 @@ export default function StudentSchedules() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-heading font-bold text-foreground flex items-center gap-2"><Clock className="w-6 h-6 text-primary" /> Horários</h1>
-          <p className="text-muted-foreground text-sm">Monte sua semana e acompanhe os horários ainda pendentes de confirmação.</p>
+          <p className="text-muted-foreground text-sm">Monte sua grade fixa com presença automática. Ausências e trocas por data ficam em Minha Viagem.</p>
+          <p className="text-muted-foreground text-xs mt-1">Novos horários precisam de 1 hora de antecedência para valer já na próxima partida.</p>
         </div>
         <Button onClick={() => { setForm({ ...emptyForm, dayOfWeek: selectedWeekDay }); setCreateOpen(true); }}><Plus className="w-4 h-4 mr-2" /> Novo horário</Button>
       </div>
@@ -300,18 +300,11 @@ export default function StudentSchedules() {
         )}
       </section>
 
-      {createOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-xl">
-            <div className="flex justify-between gap-4">
-              <div><h2 className="text-xl font-heading font-bold flex items-center gap-2"><Clock className="w-5 h-5 text-primary" /> Novo horário</h2><p className="text-sm text-muted-foreground">Escolha ida e volta do mesmo turno.</p></div>
-              <button type="button" onClick={() => setCreateOpen(false)}><X className="w-5 h-5" /></button>
-            </div>
-
+      <Dialog open={createOpen} onOpenChange={(open) => { if (!saving) setCreateOpen(open); }}><DialogContent className="max-w-xl"><DialogHeader><DialogTitle className="flex items-center gap-2"><Clock aria-hidden="true" className="h-5 w-5 text-primary" />Novo horário</DialogTitle><DialogDescription>Escolha a ida e uma volta posterior, que pode ser em outro turno.</DialogDescription></DialogHeader>
             <div className="space-y-4 mt-5">
-              <div className="space-y-2"><Label><School className="w-4 h-4 inline mr-1" />Universidade</Label><select value={form.university} onChange={(event) => selectUniversity(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="">Selecione...</option>{universities.map((name) => <option key={name}>{name}</option>)}</select></div>
-              <div className="space-y-2"><Label>Dia</Label><div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">{DAYS.map((day) => <button key={day} type="button" onClick={() => setForm((current) => ({ ...current, dayOfWeek: day }))} className={cn("p-2 rounded-md border text-xs", form.dayOfWeek === day ? "bg-primary text-primary-foreground" : "bg-background")}>{day.slice(0, 3)}</button>)}</div></div>
-              <div className="space-y-2"><Label>Turno</Label><div className="grid grid-cols-3 gap-2">{SHIFTS.map((shift) => { const enabled = availableShifts.some((item) => item.key === shift.key); return <button key={shift.key} type="button" disabled={!enabled} onClick={() => selectShift(shift.key)} className={cn("p-3 rounded-lg border text-sm font-medium", form.shift === shift.key && "border-primary bg-primary/10 text-primary", !enabled && "opacity-40")}>{shift.label}</button>; })}</div></div>
+              <div className="space-y-2"><Label htmlFor="weekly-university"><School className="w-4 h-4 inline mr-1" />Universidade</Label><select id="weekly-university" value={form.university} onChange={(event) => selectUniversity(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="">Selecione...</option>{universities.map((university) => <option key={university.id} value={university.id}>{university.name}</option>)}</select></div>
+              <div className="space-y-2"><Label>Dia</Label><div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">{DAYS.map((day) => <button key={day} type="button" aria-pressed={form.dayOfWeek === day} onClick={() => setForm((current) => ({ ...current, dayOfWeek: day }))} className={cn("p-2 rounded-md border text-xs", form.dayOfWeek === day ? "bg-primary text-primary-foreground" : "bg-background")}>{day.slice(0, 3)}</button>)}</div></div>
+              <div className="space-y-2"><Label>Turno</Label><div className="grid grid-cols-3 gap-2">{SHIFTS.map((shift) => { const enabled = availableShifts.some((item) => item.key === shift.key); return <button key={shift.key} type="button" disabled={!enabled} aria-pressed={form.shift === shift.key} onClick={() => selectShift(shift.key)} className={cn("p-3 rounded-lg border text-sm font-medium", form.shift === shift.key && "border-primary bg-primary/10 text-primary", !enabled && "opacity-40")}>{shift.label}</button>; })}</div></div>
 
               {form.shift && goingRoute && returnRoute && (
                 <div className="space-y-4">
@@ -325,9 +318,7 @@ export default function StudentSchedules() {
             </div>
 
             <div className="flex justify-end gap-2 mt-6"><Button variant="outline" onClick={() => setCreateOpen(false)}>Cancelar</Button><Button onClick={handleSave} disabled={!canSave || saving}>{saving ? "Salvando..." : "Salvar horário"}</Button></div>
-          </div>
-        </div>
-      )}
+      </DialogContent></Dialog>
     </div>
   );
 }
@@ -341,9 +332,9 @@ function RouteCard({ title, route }: { title: string; route: RouteItem }) {
 }
 
 function SelectRoute({ label, routes, value, onChange }: { label: string; routes: RouteItem[]; value: string; onChange: (value: string) => void }) {
-  return <div className="space-y-2"><Label>{label}</Label><select value={value} onChange={(event) => onChange(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">{routes.map((route) => <option key={route.id} value={route.id}>{route.name} · {route.schedule?.time}</option>)}</select></div>;
+  return <div className="space-y-2"><Label>{label}</Label><select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">{routes.map((route) => <option key={route.id} value={route.id}>{route.name} · {route.schedule?.time}</option>)}</select></div>;
 }
 
 function PointSelect({ label, points, value, onChange }: { label: string; points: PickupPoint[]; value: string; onChange: (value: string) => void }) {
-  return <div className="space-y-2"><Label>{label}</Label>{points.length > 1 ? <select value={value} onChange={(event) => onChange(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="">Selecione...</option>{points.map((point) => <option key={point.id} value={point.id}>{point.name}</option>)}</select> : <div className="rounded-lg border border-border p-3 text-sm text-muted-foreground flex gap-2"><MapPin className="w-4 h-4" />{points[0]?.name ?? "Ponto definido pela administração"}</div>}</div>;
+  return <div className="space-y-2"><Label>{label}</Label>{points.length > 1 ? <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="">Selecione...</option>{points.map((point) => <option key={point.id} value={point.id}>{point.name}</option>)}</select> : <div className="rounded-lg border border-border p-3 text-sm text-muted-foreground flex gap-2"><MapPin className="w-4 h-4" />{points[0]?.name ?? "Ponto definido pela administração"}</div>}</div>;
 }

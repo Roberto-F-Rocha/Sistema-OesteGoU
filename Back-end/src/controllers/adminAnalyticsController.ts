@@ -1,4 +1,6 @@
 import { prisma } from "../lib/prisma";
+import { ensureTrips } from "../services/tripService";
+import { localDate } from "../utils/tripDate";
 
 function getHour(time?: string | null) {
   const hour = Number(String(time ?? "").split(":")[0]);
@@ -18,6 +20,8 @@ function ensureNumberMapValue(map: Map<string, any>, key: string, initial: any) 
 }
 
 export async function getAnalyticsDashboard(req: any, res: any) {
+  const serviceDate = localDate();
+  await ensureTrips(serviceDate);
   const authenticatedUser = req.user;
 
   if (!authenticatedUser?.cityId) {
@@ -62,7 +66,7 @@ export async function getAnalyticsDashboard(req: any, res: any) {
     prisma.user.count({ where: ownCityFilter }),
     prisma.user.groupBy({ by: ["role"], where: ownCityFilter, _count: true }),
     prisma.user.groupBy({ by: ["status"], where: ownCityFilter, _count: true }),
-    prisma.reservation.groupBy({ by: ["status"], where: { route: { cityId: ownCityId } }, _count: true }),
+    prisma.tripOccurrence.groupBy({ by: ["status"], where: { serviceDate, route: { cityId: ownCityId } }, _count: true }),
     prisma.transportRoute.count({ where: ownCityFilter }),
     prisma.vehicle.count({ where: ownCityFilter }),
     prisma.pushSendLog.count({ where: ownCityFilter }),
@@ -71,8 +75,9 @@ export async function getAnalyticsDashboard(req: any, res: any) {
     prisma.user.groupBy({ by: ["cityId"], where: { cityId: { in: networkCityIds }, role: "driver" }, _count: true }),
     prisma.vehicle.groupBy({ by: ["cityId"], where: { cityId: { in: networkCityIds } }, _count: true }),
     prisma.transportRoute.groupBy({ by: ["cityId"], where: { cityId: { in: networkCityIds } }, _count: true }),
-    prisma.reservation.findMany({
+    prisma.tripOccurrence.findMany({
       where: {
+        serviceDate,
         status: "confirmed",
         route: { cityId: { in: networkCityIds } },
       },
@@ -185,23 +190,23 @@ export async function getAnalyticsDashboard(req: any, res: any) {
     },
   });
 
-  const recentNotifications = await prisma.notification.findMany({
+  const notificationCandidates = await prisma.notification.findMany({
     where: {
       user: { cityId: { in: networkCityIds } },
-      OR: [
-        { type: "warning" },
-        { title: { contains: "superlot", mode: "insensitive" } },
-        { message: { contains: "capacidade", mode: "insensitive" } },
-      ],
     },
     include: {
       user: { select: { id: true, nome: true, email: true, role: true, city: true } },
     },
     orderBy: { createdAt: "desc" },
-    take: 20,
   });
+  const recentNotifications = notificationCandidates.filter((notification) =>
+    notification.type === "warning" ||
+    notification.title.toLocaleLowerCase("pt-BR").includes("superlot") ||
+    notification.message.toLocaleLowerCase("pt-BR").includes("capacidade"),
+  ).slice(0, 20);
 
   return res.json({
+    serviceDate,
     totalUsers,
     usersByRole,
     usersByStatus,

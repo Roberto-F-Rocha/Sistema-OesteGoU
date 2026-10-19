@@ -2,20 +2,37 @@
   "name": "OesteGoU - Transporte Universitário",
   "short_name": "OesteGoU",
   "description": "Sistema inteligente de transporte universitário para alunos, motoristas e administradores.",
-  "start_url": "/",
+  "id": "/",
+  "start_url": "/app",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "background_color": "#f8fafc",
-  "theme_color": "#0f766e",
+  "theme_color": "#172554",
   "categories": ["education", "navigation", "productivity"],
   "lang": "pt-BR",
   "icons": [
     {
-      "src": "/favicon.ico",
-      "sizes": "64x64 32x32 24x24 16x16",
-      "type": "image/x-icon",
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
+  ],
+  "shortcuts": [
+    { "name": "Minhas viagens", "url": "/app", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Notificações", "url": "/app/notificacoes", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

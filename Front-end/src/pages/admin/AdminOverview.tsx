@@ -1,5 +1,6 @@
+import DisclosureSection from "@/components/DisclosureSection";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowRight,
@@ -45,9 +46,9 @@ interface MetricCardProps {
 
 const TONE: Record<MetricCardProps["tone"], string> = {
   primary: "from-primary/15 to-primary/5 text-primary border-primary/20",
-  success: "from-emerald-500/15 to-emerald-500/5 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
-  warning: "from-amber-500/15 to-amber-500/5 text-amber-600 dark:text-amber-400 border-amber-500/20",
-  info: "from-sky-500/15 to-sky-500/5 text-sky-600 dark:text-sky-400 border-sky-500/20",
+  success: "from-emerald-500/15 to-emerald-500/5 text-emerald-800 dark:text-emerald-400 border-emerald-500/20",
+  warning: "from-amber-500/15 to-amber-500/5 text-amber-800 dark:text-amber-400 border-amber-500/20",
+  info: "from-sky-500/15 to-sky-500/5 text-sky-800 dark:text-sky-400 border-sky-500/20",
   danger: "from-destructive/15 to-destructive/5 text-destructive border-destructive/20",
 };
 
@@ -91,7 +92,7 @@ function SectionGroup({ title, description, children }: { title: string; descrip
 
 function AdminRealtimeAlerts() {
   const { notifications, unreadCount } = useNotifications();
-  const recentAlerts = notifications.slice(0, 5);
+  const recentAlerts = notifications.slice(0, 3);
 
   return (
     <section className="bg-card border border-border rounded-2xl p-5 space-y-4">
@@ -121,14 +122,14 @@ function AdminRealtimeAlerts() {
                     <p className="text-sm text-muted-foreground break-words">{alert.message}</p>
                     {alert.createdAt && <p className="text-xs text-muted-foreground mt-1">{new Date(alert.createdAt).toLocaleString("pt-BR")}</p>}
                   </div>
-                  {isWarning && <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />}
+                  {isWarning && <AlertTriangle className="w-4 h-4 text-amber-800 dark:text-amber-300 shrink-0" />}
                 </div>
               </div>
             );
           })}
         </div>
       )}
-    </section>
+    <Link to="/admin/notificacoes" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary">Ver todos os avisos<ArrowRight aria-hidden="true" className="h-4 w-4" /></Link></section>
   );
 }
 
@@ -174,7 +175,7 @@ export default function AdminOverview({ adminCity, adminState }: Props) {
           </p>
         </div>
         {pendingTotal > 0 && (
-          <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/30">
+          <Badge variant="outline" className="bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/30">
             <AlertTriangle className="w-3 h-3 mr-1" /> {pendingTotal} pendência(s)
           </Badge>
         )}
@@ -185,19 +186,19 @@ export default function AdminOverview({ adminCity, adminState }: Props) {
       <SectionGroup title="Pessoas" description="Quem usa o sistema na sua cidade.">
         <MetricCard title="Alunos" value={data?.students ?? 0} subtitle={(data?.pendingUsers ?? 0) > 0 ? `${data?.pendingUsers} pendente(s)` : "Todos ativos"} icon={GraduationCap} to="/admin/alunos" tone="primary" />
         <MetricCard title="Motoristas" value={data?.drivers ?? 0} subtitle="Cadastros ativos" icon={Truck} to="/admin/motoristas" tone="info" />
-        <MetricCard title="Administradores" value={data?.admins ?? 0} subtitle="Gestores cadastrados" icon={LayoutDashboard} to="/admin/alunos" tone="success" />
+        <MetricCard title="Administradores" value={data?.admins ?? 0} subtitle="Gestores cadastrados" icon={LayoutDashboard} to="/admin/responsaveis" tone="success" />
       </SectionGroup>
 
       <SectionGroup title="Transporte" description="Frota, rotas e reservas do município.">
         <MetricCard title="Frota" value={data?.vehicles ?? 0} subtitle="Veículos cadastrados" icon={Bus} to="/admin/frota" tone="success" />
         <MetricCard title="Rotas" value={data?.routes ?? 0} subtitle="Rotas cadastradas" icon={Calendar} to="/admin/horarios" tone="primary" />
-        <MetricCard title="Reservas" value={data?.reservations ?? 0} subtitle="Confirmações ativas" icon={GraduationCap} to="/admin/horarios" tone="info" />
+        <MetricCard title="Viagens de alunos" value={data?.reservations ?? 0} subtitle="Presenças previstas hoje" icon={GraduationCap} to="/admin/horarios" tone="info" />
       </SectionGroup>
 
-      <SectionGroup title="Cadastros" description="Catálogos usados pelo sistema.">
-        <MetricCard title="Universidades" value={0} subtitle="Acesse para listar e editar" icon={School} to="/admin/universidade" tone="success" />
-        <MetricCard title="Acordos ativos" value={data?.activeAgreements ?? 0} subtitle="Vínculos entre cidades" icon={AlertTriangle} to="/admin" tone="warning" />
-      </SectionGroup>
+      <DisclosureSection title="Catálogos e parcerias"><SectionGroup title="Cadastros" description="Catálogos usados pelo sistema.">
+        <Link to="/admin/universidade" className="flex min-h-24 items-center gap-3 rounded-xl border bg-card p-4 font-semibold text-primary"><School aria-hidden="true" className="h-6 w-6" />Gerenciar instituições</Link>
+        <MetricCard title="Acordos ativos" value={data?.activeAgreements ?? 0} subtitle="Vínculos entre cidades" icon={AlertTriangle} to="/admin/parcerias" tone="warning" />
+      </SectionGroup></DisclosureSection>
     </div>
   );
 }

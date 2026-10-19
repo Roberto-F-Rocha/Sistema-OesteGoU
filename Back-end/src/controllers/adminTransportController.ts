@@ -1,5 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
+import { ensureTrips } from "../services/tripService";
+import { localDate } from "../utils/tripDate";
 import { createAuditLog, getRequestAuditData } from "../utils/audit";
 
 function allowedCityIds(req): number[] {
@@ -37,6 +39,7 @@ async function validateVehicle(vehicleId: number | null, cityId: number) {
   const vehicle = await prisma.vehicle.findUnique({ where: { id: vehicleId } });
   if (!vehicle || vehicle.cityId !== cityId) throw new Error("Veículo não pertence à cidade da rota");
   if (!vehicle.active) throw new Error("Veículo está inativo");
+  if (vehicle.maintenanceBlocked) throw new Error("Veículo indisponível por manutenção");
   return vehicle;
 }
 
@@ -138,6 +141,7 @@ export async function updateSchedule(req, res) {
   if (schedule.routes.some((route) => !cityIds.includes(route.cityId))) {
     return res.status(409).json({ error: "Este horário é compartilhado com uma cidade fora do seu escopo e não pode ser alterado" });
   }
+  if (await prisma.tripOccurrence.count({ where: { scheduleId: id } })) return res.status(409).json({ error: "Use Horários e Rotas para alterar um horário com viagens e preservar o histórico." });
 
   const universityId = req.body?.universityId === undefined ? schedule.universityId : parseId(req.body.universityId);
   if (req.body?.universityId && !universityId) return res.status(400).json({ error: "Universidade inválida" });
@@ -172,13 +176,15 @@ export async function updateSchedule(req, res) {
 }
 
 export async function listRoutes(req, res) {
+  const date = localDate();
+  await ensureTrips(date);
   const cityIds = allowedCityIds(req);
   const routes = await prisma.transportRoute.findMany({
     where: { cityId: { in: cityIds } },
-    include: routeInclude,
+    include: { ...routeInclude, trips: { where: { serviceDate: date, status: "confirmed", user: { status: "active" } }, select: { id: true } } },
     orderBy: { createdAt: "desc" },
   });
-  return res.json(routes);
+  return res.json(routes.map(({ trips, ...route }) => ({ ...route, serviceDate: date, reservations: trips })));
 }
 
 async function validateRouteRelations(input: {
@@ -262,6 +268,7 @@ export async function updateRoute(req, res) {
       : [];
 
   if (!cityId || !scheduleId) return res.status(400).json({ error: "Cidade e horário são obrigatórios" });
+  if (scheduleId !== current.scheduleId && (await prisma.reservation.count({ where: { routeId: id, status: { in: ["pending", "confirmed"] } } }) || await prisma.tripOccurrence.count({ where: { routeId: id } }))) return res.status(409).json({ error: "Use Horários e Rotas para atualizar uma rota com viagens e preservar o histórico." });
 
   try {
     const { points } = await validateRouteRelations({ cityId, scheduleId, vehicleId, driverId, pointIds }, allowedCities);

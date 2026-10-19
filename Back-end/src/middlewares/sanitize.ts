@@ -23,6 +23,9 @@ function sanitizeObject(obj: Record<string, unknown>) {
   const sanitized: Record<string, unknown> = {};
 
   Object.entries(obj).forEach(([key, value]) => {
+    // Credentials must be compared exactly; trimming or removing characters
+    // silently changes passwords and breaks multipart registration/JSON login.
+    if (["senha", "password", "currentPassword", "newPassword"].includes(key)) { sanitized[key] = value; return; }
     sanitized[key] = sanitizeValue(value);
   });
 

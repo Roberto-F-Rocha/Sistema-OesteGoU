@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { accessibilitySchema } from "../services/priorityService";
 
 function isValidCpf(value: string) {
   const cpf = value.replace(/\D/g, "");
@@ -40,9 +41,14 @@ export const ufSchema = z
   .transform((v) => v.toUpperCase());
 
 export const registerSchema = z.object({
+  accessibilityCategories: z.preprocess((value) => {
+    if (typeof value !== "string") return value;
+    try { return JSON.parse(value); } catch { return value; }
+  }, accessibilitySchema.shape.accessibilityCategories.default([])),
+  accessibilityNeeds: accessibilitySchema.shape.accessibilityNeeds,
   name: z.string().trim().min(3, "Nome muito curto").max(120, "Nome muito longo"),
   email: z.string().trim().toLowerCase().email("E-mail inválido"),
-  password: z.string().min(8, "Senha deve ter no mínimo 8 caracteres"),
+  password: z.string().min(8, "Senha deve ter no mínimo 8 caracteres").refine((value) => Buffer.byteLength(value, "utf8") <= 72, "Senha deve ter no máximo 72 bytes"),
   role: z.enum(["student"]),
   cpf: cpfSchema.optional(),
   phone: phoneSchema.optional(),

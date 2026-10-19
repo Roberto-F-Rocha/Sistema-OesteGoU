@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -6,8 +6,8 @@
 
 @layer base {
   :root {
-    --background: 210 20% 98%;
-    --foreground: 220 30% 12%;
+    --background: 216 33% 97%;
+    --foreground: 222 47% 13%;
 
     --card: 0 0% 100%;
     --card-foreground: 220 30% 12%;
@@ -15,43 +15,43 @@
     --popover: 0 0% 100%;
     --popover-foreground: 220 30% 12%;
 
-    --primary: 220 70% 35%;
+    --primary: 222 77% 40%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 45 95% 55%;
-    --secondary-foreground: 220 30% 12%;
+    --secondary: 214 80% 94%;
+    --secondary-foreground: 222 77% 30%;
 
     --muted: 210 15% 93%;
-    --muted-foreground: 220 10% 45%;
+    --muted-foreground: 215 18% 38%;
 
-    --accent: 170 60% 40%;
-    --accent-foreground: 0 0% 100%;
+    --accent: 216 60% 94%;
+    --accent-foreground: 222 77% 30%;
 
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 220 15% 88%;
-    --input: 220 15% 88%;
+    --border: 215 25% 87%;
+    --input: 215 18% 58%;
     --ring: 220 70% 35%;
 
     --radius: 0.75rem;
 
-    --sidebar-background: 220 30% 12%;
+    --sidebar-background: 222 47% 11%;
     --sidebar-foreground: 210 20% 95%;
-    --sidebar-primary: 45 95% 55%;
+    --sidebar-primary: 199 95% 78%;
     --sidebar-primary-foreground: 220 30% 12%;
-    --sidebar-accent: 220 25% 20%;
+    --sidebar-accent: 222 36% 22%;
     --sidebar-accent-foreground: 210 20% 95%;
     --sidebar-border: 220 20% 22%;
     --sidebar-ring: 45 95% 55%;
 
-    --success: 150 60% 40%;
+    --success: 150 65% 27%;
     --success-foreground: 0 0% 100%;
     --warning: 35 90% 55%;
     --warning-foreground: 220 30% 12%;
 
-    --font-heading: 'Space Grotesk', sans-serif;
-    --font-body: 'Inter', sans-serif;
+    --font-heading: 'Inter', system-ui, sans-serif;
+    --font-body: 'Inter', system-ui, sans-serif;
   }
 
   .dark {
@@ -61,19 +61,19 @@
     --card-foreground: 210 20% 95%;
     --popover: 220 25% 12%;
     --popover-foreground: 210 20% 95%;
-    --primary: 220 65% 50%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 45 90% 50%;
-    --secondary-foreground: 220 30% 12%;
+    --primary: 214 95% 80%;
+    --primary-foreground: 222 50% 12%;
+    --secondary: 222 28% 20%;
+    --secondary-foreground: 214 95% 85%;
     --muted: 220 20% 18%;
-    --muted-foreground: 220 10% 60%;
-    --accent: 170 55% 45%;
-    --accent-foreground: 0 0% 100%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 220 20% 22%;
-    --input: 220 20% 22%;
-    --ring: 220 65% 50%;
+    --muted-foreground: 215 22% 76%;
+    --accent: 222 28% 20%;
+    --accent-foreground: 210 30% 96%;
+    --destructive: 0 85% 73%;
+    --destructive-foreground: 0 50% 10%;
+    --border: 217 22% 32%;
+    --input: 215 20% 52%;
+    --ring: 214 95% 80%;
     --sidebar-background: 220 30% 6%;
     --sidebar-foreground: 210 20% 95%;
     --sidebar-primary: 45 90% 50%;
@@ -82,6 +82,9 @@
     --sidebar-accent-foreground: 210 20% 95%;
     --sidebar-border: 220 20% 16%;
     --sidebar-ring: 45 90% 50%;
+    --success: 153 65% 68%;
+    --success-foreground: 153 50% 8%;
+    --warning: 43 90% 68%;
   }
 }
 
@@ -90,11 +93,54 @@
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground font-body;
+    @apply bg-background text-foreground font-body antialiased;
+    line-height: 1.6;
   }
   h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-heading);
+    line-height: 1.3;
+    letter-spacing: -0.025em;
   }
+  :focus-visible { outline: 3px solid hsl(var(--ring)); outline-offset: 3px; }
+  .bg-sidebar :focus-visible { outline-color: hsl(var(--sidebar-ring)); }
+  [tabindex="-1"]:focus { outline: none; }
+  input, select, textarea { min-width: 0; }
+  button { min-height: 2.75rem; min-width: 2.75rem; }
+  button:not(:disabled) { cursor: pointer; }
+  input[type="checkbox"], input[type="radio"] { accent-color: hsl(var(--primary)); }
+  select:not([multiple]) { min-height: 2.75rem; }
+  input::placeholder, textarea::placeholder { opacity: 1; }
+  ::selection { background: hsl(var(--primary) / 0.16); }
+  [id] { scroll-margin-top: 6rem; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  }
+  .reduce-motion *, .reduce-motion *::before, .reduce-motion *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  .contrast-more {
+    --background: 0 0% 100%; --foreground: 222 60% 5%; --muted-foreground: 222 35% 20%;
+    --border: 222 35% 40%; --input: 222 35% 40%; --primary: 222 90% 27%; --ring: 222 90% 27%;
+    --sidebar-background: 222 60% 5%; --sidebar-accent: 222 35% 25%; --sidebar-border: 215 25% 55%;
+  }
+  .dark.contrast-more {
+    --background: 222 45% 4%; --foreground: 0 0% 100%; --card: 222 35% 8%; --card-foreground: 0 0% 100%;
+    --popover: 222 35% 8%; --popover-foreground: 0 0% 100%; --muted-foreground: 210 25% 88%;
+    --border: 215 25% 65%; --input: 215 25% 70%; --primary: 211 100% 85%; --primary-foreground: 222 70% 8%; --ring: 211 100% 85%;
+    --sidebar-background: 222 50% 3%; --sidebar-accent: 222 35% 20%; --sidebar-border: 215 25% 65%;
+  }
+  html { min-height: 100%; -webkit-text-size-adjust: 100%; }
+  body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  @media (display-mode: standalone) { body { min-height: 100dvh; overscroll-behavior-y: none; } }
+  .dashboard-shell > aside { padding-top: env(safe-area-inset-top); }
+  .dashboard-shell header { top: env(safe-area-inset-top); }
+}
+
+@layer components {
+  .skip-link { @apply fixed left-4 top-4 z-[150] -translate-y-24 rounded-lg bg-primary px-5 py-3 font-semibold text-primary-foreground shadow-xl focus:translate-y-0; }
+  .form-select { @apply flex min-h-11 w-full rounded-lg border border-input bg-card px-3 py-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-70; }
+  .app-content > div { @apply w-full; }
+  .app-content [class~="bg-card"][class~="border"] { box-shadow: 0 2px 5px -3px hsl(222 47% 13% / 0.14); }
+  .app-content [class~="text-2xl"] { @apply font-semibold; }
+  .app-content :is(form, fieldset) { scroll-margin-top: 6rem; }
 }
 
 @layer utilities {

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import PaginatedContent from "@/components/PaginatedContent";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Download,
@@ -24,8 +25,12 @@ import { api } from "@/lib/api";
 import {
   downloadProtectedFile,
   openProtectedFile,
+  listProtectedDocuments,
 } from "@/lib/protectedFile";
 import { useAuth } from "@/contexts/AuthContext";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+import { socket } from "@/services/socket";
+import { type AppNotification } from "@/contexts/NotificationContext";
 
 interface Props {
   adminCity?: string;
@@ -91,18 +96,33 @@ export default function AdminDocuments({ adminCity, adminState }: Props) {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [reviewingId, setReviewingId] = useState<number | null>(null);
+  const requestId = useRef(0);
+  const invalidateRequests = useCallback(() => { requestId.current++; }, []);
 
   const cityName = adminCity ?? user?.city?.name;
   const stateName = adminState ?? user?.city?.state;
+  async function fileAction(action: () => Promise<void>) {
+    try { await action(); }
+    catch (cause) {
+      const error = cause as { isAxiosError?: boolean; response?: { data?: Blob | { error?: string } } };
+      let message = !error.isAxiosError && cause instanceof Error ? cause.message : "Não foi possível acessar o arquivo. Tente novamente.";
+      const data = error.response?.data;
+      if (data instanceof Blob) { try { message = JSON.parse(await data.text()).error || message; } catch { /* preserve the readable fallback */ } }
+      else if (data?.error) message = data.error;
+      toast({ title: "Documento indisponível", description: message, variant: "destructive" });
+    }
+  }
 
-  async function loadDocuments() {
+  const loadDocuments = useCallback(async (showLoader = true) => {
+    const request = ++requestId.current;
     try {
-      setLoading(true);
+      if (showLoader) setLoading(true);
 
-      const { data } = await api.get<AdminDocument[]>("/admin/documents");
-
-      setDocuments(Array.isArray(data) ? data : []);
-    } catch (error: any) {
+      const documents = await listProtectedDocuments<AdminDocument>();
+      if (request === requestId.current) setDocuments(documents);
+    } catch (cause) {
+      if (request !== requestId.current) return;
+      const error = cause as { response?: { status?: number } };
       toast({
         title: "Erro ao carregar documentos",
         description:
@@ -114,13 +134,17 @@ export default function AdminDocuments({ adminCity, adminState }: Props) {
         variant: "destructive",
       });
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
-  }
+  }, [toast]);
 
   useEffect(() => {
     loadDocuments();
-  }, []);
+    const update = (notification: AppNotification) => { if (["document_upload", "student_registration"].includes(String(notification.metadata?.source))) void loadDocuments(false); };
+    socket.on("notification:new", update);
+    return () => { invalidateRequests(); socket.off("notification:new", update); };
+  }, [loadDocuments, invalidateRequests]);
+  useLiveRefresh(() => loadDocuments(false));
 
   const filtered = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -250,7 +274,7 @@ export default function AdminDocuments({ adminCity, adminState }: Props) {
                   </TableCell>
                 </TableRow>
               ) : (
-                filtered.map((doc) => (
+                <PaginatedContent label="Documentos" resetKey={query} pageSize={10} table colSpan={6}>{filtered.map((doc) => (
                   <TableRow key={doc.id}>
                     <TableCell className="max-w-[260px]">
                       <div className="flex items-center gap-2">
@@ -317,7 +341,7 @@ export default function AdminDocuments({ adminCity, adminState }: Props) {
                           size="sm"
                           variant="outline"
                           onClick={() =>
-                            openProtectedFile(`/documents/${doc.id}/view`)
+                            void fileAction(() => openProtectedFile(`/documents/${doc.id}/view`))
                           }
                         >
                           <Eye className="w-4 h-4 mr-1" />
@@ -328,10 +352,10 @@ export default function AdminDocuments({ adminCity, adminState }: Props) {
                           size="sm"
                           variant="outline"
                           onClick={() =>
-                            downloadProtectedFile(
+                            void fileAction(() => downloadProtectedFile(
                               `/documents/${doc.id}/download`,
                               doc.fileName,
-                            )
+                            ))
                           }
                         >
                           <Download className="w-4 h-4 mr-1" />
@@ -368,7 +392,7 @@ export default function AdminDocuments({ adminCity, adminState }: Props) {
                       </div>
                     </TableCell>
                   </TableRow>
-                ))
+                ))}</PaginatedContent>
               )}
             </TableBody>
           </Table>

@@ -1,3 +1,4 @@
+import PaginatedContent from "@/components/PaginatedContent";
 import { useEffect, useState } from "react";
 import { Bell, History, Inbox, MessageSquare, Plus, Send, X } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
@@ -66,7 +67,7 @@ export default function AdminPush() {
     try {
       setLoading(true);
       const { data } = await api.post("/admin/push/send", { title: title.trim(), message: message.trim(), target });
-      toast({ title: "Notificação enviada", description: `${data.sent ?? 0} usuário(s) receberam a notificação.` });
+      toast({ title: data.failed ? "Envio parcialmente concluído" : "Aviso registrado", description: `${data.sent ?? 0} usuário(s) com aviso na caixa de entrada.${data.failed ? ` Falha para ${data.failed} destinatário(s).` : " O push depende da permissão e da conexão do dispositivo."}` });
       setTitle("");
       setMessage("");
       setTarget("all");
@@ -93,10 +94,10 @@ export default function AdminPush() {
         <div className="bg-card border border-border rounded-xl p-4 space-y-4">
           <div className="flex items-center gap-2"><Send className="w-5 h-5 text-primary" /><h2 className="font-heading font-semibold text-foreground">Criar nova notificação</h2></div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="space-y-2"><Label>Título</Label><Input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ex.: Nova rota disponível" /></div>
-            <div className="space-y-2"><Label>Público-alvo</Label><select value={target} onChange={(event) => setTarget(event.target.value)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="all">Todos</option><option value="student">Alunos</option><option value="driver">Motoristas</option><option value="admin">Administradores</option></select></div>
+            <div className="space-y-2"><Label htmlFor="field-adminpush-1">Título</Label><Input id="field-adminpush-1" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ex.: Nova rota disponível" /></div>
+            <div className="space-y-2"><Label htmlFor="field-adminpush-2">Público-alvo</Label><select id="field-adminpush-2" value={target} onChange={(event) => setTarget(event.target.value)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"><option value="all">Todos</option><option value="student">Alunos</option><option value="driver">Motoristas</option><option value="admin">Administradores</option></select></div>
           </div>
-          <div className="space-y-2"><Label>Mensagem</Label><Input value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Ex.: Confira os horários atualizados." /></div>
+          <div className="space-y-2"><Label htmlFor="field-adminpush-3">Mensagem</Label><Input id="field-adminpush-3" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Ex.: Confira os horários atualizados." /></div>
           <Button onClick={sendPush} disabled={loading} className="w-full">{loading ? "Enviando..." : "Enviar notificação"}</Button>
         </div>
       )}
@@ -104,7 +105,7 @@ export default function AdminPush() {
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="bg-card border border-border rounded-xl p-4 space-y-4 lg:col-span-2">
           <div className="flex items-center justify-between gap-3"><div className="flex items-center gap-2"><Inbox className="w-5 h-5 text-primary" /><h2 className="font-heading font-semibold text-foreground">Notificações enviadas</h2></div><Badge variant="secondary">{history.length}</Badge></div>
-          {history.length === 0 ? <EmptyCard text="Nenhuma notificação enviada ainda." /> : <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">{history.map((item) => <div key={item.id} className="border border-border rounded-lg p-3 text-sm space-y-1"><div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1"><p className="font-medium text-foreground">{item.title}</p><Badge variant="outline">{targetLabel(item.target)}</Badge></div><p className="text-muted-foreground">{item.message}</p><p className="text-xs text-muted-foreground">Destinatários: {item.recipients} · {new Date(item.createdAt).toLocaleString("pt-BR")}</p>{item.city && <p className="text-xs text-muted-foreground">Cidade: {item.city.name} / {item.city.state}</p>}</div>)}</div>}
+          {history.length === 0 ? <EmptyCard text="Nenhuma notificação enviada ainda." /> : <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">{<PaginatedContent label="Avisos enviados" pageSize={4}>{history.map((item) => <div key={item.id} className="border border-border rounded-lg p-3 text-sm space-y-1"><div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1"><p className="font-medium text-foreground">{item.title}</p><Badge variant="outline">{targetLabel(item.target)}</Badge></div><p className="text-muted-foreground">{item.message}</p><p className="text-xs text-muted-foreground">Destinatários: {item.recipients} · {new Date(item.createdAt).toLocaleString("pt-BR")}</p>{item.city && <p className="text-xs text-muted-foreground">Cidade: {item.city.name} / {item.city.state}</p>}</div>)}</PaginatedContent>}</div>}
         </div>
 
         <div className="space-y-4">

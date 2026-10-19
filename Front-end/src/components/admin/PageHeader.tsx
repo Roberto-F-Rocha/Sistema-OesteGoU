@@ -13,25 +13,25 @@ interface Props {
 export default function PageHeader({ title, description, icon: Icon, backTo = "/admin", actions }: Props) {
   const navigate = useNavigate();
   return (
-    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
-      <div className="flex items-start gap-3">
+    <div className="flex flex-col gap-5 border-b border-border pb-6 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex min-w-0 items-start gap-3">
         <Button
           type="button"
           variant="ghost"
           size="icon"
           onClick={() => navigate(backTo)}
           aria-label="Voltar"
-          className="mt-0.5"
+          className="mt-0.5 shrink-0 rounded-xl border bg-card"
         >
           <ArrowLeft className="w-5 h-5" />
         </Button>
-        <div>
-          <h1 className="text-2xl font-heading font-bold text-foreground flex items-center gap-2">
-            {Icon ? <Icon className="w-6 h-6 text-primary" /> : null}
-            {title}
+        <div className="min-w-0">
+          <h1 className="flex items-center gap-2.5 text-2xl font-semibold text-foreground">
+            {Icon ? <Icon aria-hidden="true" className="h-6 w-6 shrink-0 text-primary" /> : null}
+            <span>{title}</span>
           </h1>
           {description ? (
-            <p className="text-sm text-muted-foreground mt-0.5">{description}</p>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">{description}</p>
           ) : null}
         </div>
       </div>

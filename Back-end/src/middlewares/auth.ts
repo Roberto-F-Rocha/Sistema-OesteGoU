@@ -25,7 +25,7 @@ export async function auth(req, res, next) {
       include: { city: true },
     });
 
-    if (!user) {
+    if (!user || (decoded.version ?? 0) !== user.authVersion) {
       return res.status(401).json({ error: "Usuário inválido" });
     }
 
@@ -35,6 +35,8 @@ export async function auth(req, res, next) {
         reason: user.status,
       });
     }
+
+    if (user.mustChangePassword && !["/auth/me", "/auth/change-password", "/auth/logout"].includes(req.path)) return res.status(403).json({ error: "Altere sua senha temporária para continuar", code: "MUST_CHANGE_PASSWORD" });
 
     req.user = {
       id: user.id,

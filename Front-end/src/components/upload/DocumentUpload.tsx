@@ -27,9 +27,9 @@ interface UserDocument {
 }
 
 function statusMeta(status: UserDocument["status"]) {
-  if (status === "approved") return { label: "Aprovado", icon: CheckCircle2, className: "bg-emerald-500/15 text-emerald-600 border-emerald-500/30" };
+  if (status === "approved") return { label: "Aprovado", icon: CheckCircle2, className: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30" };
   if (status === "rejected") return { label: "Rejeitado", icon: AlertTriangle, className: "bg-destructive/15 text-destructive border-destructive/30" };
-  return { label: "Pendente", icon: Clock, className: "bg-amber-500/15 text-amber-600 border-amber-500/30" };
+  return { label: "Pendente", icon: Clock, className: "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30" };
 }
 
 function formatBytes(size: number) {

@@ -26,6 +26,12 @@ export async function validateFile(file) {
   if (!hasAllowedExtension(file.originalname)) {
     throw new Error("Extensão de arquivo não permitida. Envie PDF, PNG, JPG, JPEG ou WEBP.");
   }
+  const bytes: Buffer = file.buffer;
+  const valid = file.mimetype === "image/png" ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    : file.mimetype === "image/jpeg" ? bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+    : file.mimetype === "image/webp" ? bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP"
+    : file.mimetype === "application/pdf" && bytes.toString("ascii", 0, 5) === "%PDF-";
+  if (!valid) throw new Error("Conteúdo do arquivo incompatível com o tipo informado");
 
   return true;
 }

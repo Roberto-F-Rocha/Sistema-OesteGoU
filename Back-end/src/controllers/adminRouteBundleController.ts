@@ -1,5 +1,8 @@
 import { prisma } from "../lib/prisma";
 import { createAuditLog, getRequestAuditData } from "../utils/audit";
+import { routeConfigurationChanged } from "../services/routeConfigurationService";
+import { departureAt, canChangeTrip, localDate } from "../utils/tripDate";
+import { notifyUsers } from "../services/notificationService";
 
 function allowedCityIds(req): number[] {
   return req.allowedCities ?? (req.user?.cityId ? [req.user.cityId] : []);
@@ -39,6 +42,8 @@ async function validateBundle(req, existingRouteId?: number) {
   const time = req.body?.time;
   const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
   const pointIds = parsePointIds(req.body?.pointIds);
+  const currentRoute = existingRouteId ? await prisma.transportRoute.findUnique({ where: { id: existingRouteId } }) : null;
+  const retainingInactive = req.body?.active === false && Boolean(currentRoute);
 
   if (!cityId || !cityIds.includes(cityId)) throw new Error("Cidade não permitida");
   if (!name) throw new Error("Nome da rota é obrigatório");
@@ -55,17 +60,17 @@ async function validateBundle(req, existingRouteId?: number) {
 
   if (!city) throw new Error("Cidade não encontrada");
   if (universityId && (!university || university.cityId !== cityId)) throw new Error("Universidade não pertence à cidade da rota");
-  if (driverId && (!driver || driver.role !== "driver" || driver.cityId !== cityId || driver.status !== "active")) {
+  if (driverId && (!driver || driver.role !== "driver" || driver.cityId !== cityId || driver.status !== "active" && !(retainingInactive && currentRoute?.driverId === driverId))) {
     throw new Error("Motorista precisa estar ativo e pertencer à cidade da rota");
   }
-  if (vehicleId && (!vehicle || vehicle.cityId !== cityId || !vehicle.active)) {
+  if (vehicleId && (!vehicle || vehicle.cityId !== cityId || (!vehicle.active || vehicle.maintenanceBlocked) && !(retainingInactive && currentRoute?.vehicleId === vehicleId))) {
     throw new Error("Veículo precisa estar ativo e pertencer à cidade da rota");
   }
   if (points.length !== pointIds.length) throw new Error("Um ou mais pontos não foram encontrados");
 
   for (const point of points) {
     if (point.cityId !== cityId) throw new Error(`O ponto “${point.name}” pertence a outra cidade`);
-    if (!point.active) throw new Error(`O ponto “${point.name}” está inativo`);
+    if (!point.active && !retainingInactive) throw new Error(`O ponto “${point.name}” está inativo`);
     if (point.type !== type) throw new Error(`O ponto “${point.name}” não é compatível com ${type}`);
     if (type === "volta" && universityId && point.universityId !== universityId) {
       throw new Error(`O ponto “${point.name}” não pertence à universidade selecionada`);
@@ -132,6 +137,7 @@ export async function createRouteBundle(req, res) {
       ...getRequestAuditData(req, res),
     });
 
+    await routeConfigurationChanged(route.id);
     return res.status(201).json(route);
   } catch (error) {
     return res.status(400).json({ error: error instanceof Error ? error.message : "Não foi possível criar a rota" });
@@ -144,19 +150,27 @@ export async function updateRouteBundle(req, res) {
 
   try {
     const input = await validateBundle(req, routeId);
-    const current = await prisma.transportRoute.findUnique({ where: { id: routeId } });
+    const current = await prisma.transportRoute.findUnique({ where: { id: routeId }, include: { schedule: true } });
     if (!current) return res.status(404).json({ error: "Rota não encontrada" });
 
     const route = await prisma.$transaction(async (tx) => {
-      await tx.schedule.update({
-        where: { id: current.scheduleId },
-        data: {
-          time: input.time,
-          type: input.type,
-          universityId: input.universityId,
-          active: input.active,
-        },
-      });
+      const structuralChange = input.type !== current.schedule.type || input.universityId !== current.schedule.universityId;
+      if (await tx.reservation.count({ where: { routeId, status: { in: ["pending", "confirmed"] }, pickupPointId: { not: null, notIn: input.pointIds } } })) throw new Error("Há alunos com um ponto da grade que seria removido. Mantenha esse ponto ou ajuste as grades antes de removê-lo.");
+      if (structuralChange && (await tx.reservation.count({ where: { routeId, status: { in: ["pending", "confirmed"] } } }) || await tx.tripOccurrence.count({ where: { routeId } }))) throw new Error("Esta rota já possui viagens ou uma grade vinculada. Para mudar o sentido ou a instituição, cadastre uma nova rota e preserve o histórico.");
+      const scheduleChanged = structuralChange || input.time !== current.schedule.time || input.active !== current.schedule.active;
+      // Fork the schedule: dated trips and shared schedules retain their history.
+      const schedule = scheduleChanged ? await tx.schedule.create({ data: { time: input.time, type: input.type, universityId: input.universityId, active: input.active } }) : current.schedule;
+      if (scheduleChanged) {
+        await tx.reservation.updateMany({ where: { routeId, status: { in: ["pending", "confirmed"] } }, data: { scheduleId: schedule.id } });
+        const now = new Date();
+        const dates = await tx.tripOccurrence.findMany({ where: { routeId, serviceDate: { gte: localDate(now) }, scheduleId: current.scheduleId }, select: { serviceDate: true, departureAt: true }, distinct: ["serviceDate"] });
+        for (const item of dates) {
+          const run = await tx.routeRun.findUnique({ where: { routeId_serviceDate: { routeId, serviceDate: item.serviceDate } } });
+          const nextDeparture = departureAt(item.serviceDate, input.time);
+          if (run && run.boardingState !== "pending" || !canChangeTrip(item.departureAt, now) || !canChangeTrip(nextDeparture, now)) continue;
+          await tx.tripOccurrence.updateMany({ where: { routeId, serviceDate: item.serviceDate, scheduleId: current.scheduleId, boarding: { is: null } }, data: { scheduleId: schedule.id, departureAt: nextDeparture } });
+        }
+      }
 
       await tx.routePoint.deleteMany({ where: { routeId } });
       if (input.pointIds.length) {
@@ -170,6 +184,7 @@ export async function updateRouteBundle(req, res) {
         data: {
           name: input.name,
           cityId: input.cityId,
+          scheduleId: schedule.id,
           driverId: input.driverId,
           vehicleId: input.vehicleId,
           active: input.active,
@@ -190,6 +205,11 @@ export async function updateRouteBundle(req, res) {
       ...getRequestAuditData(req, res),
     });
 
+    await routeConfigurationChanged(route.id);
+    if (input.time !== current.schedule.time || input.active !== current.active) {
+      const plans = await prisma.reservation.findMany({ where: { routeId, status: { in: ["pending", "confirmed"] } }, select: { userId: true } });
+      await notifyUsers([...plans.map((plan) => plan.userId), ...[current.driverId, route.driverId].filter((id): id is number => id !== null)], { title: "Configuração da rota atualizada", message: `${route.name}: ${input.active ? `horário da grade atualizado para ${input.time}` : "rota desativada"}. Consulte a viagem por data. Viagens iniciadas ou dentro da última hora mantêm seu horário anterior.`, metadata: { source: "route_configuration", routeId, senderRole: "admin", senderId: req.user.id } });
+    }
     return res.json(route);
   } catch (error) {
     return res.status(400).json({ error: error instanceof Error ? error.message : "Não foi possível atualizar a rota" });

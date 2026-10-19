@@ -1,3 +1,4 @@
+import PaginatedContent from "@/components/PaginatedContent";
 import { useEffect, useMemo, useState } from "react";
 import { Calendar, MapPin, Pencil, Plus } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
@@ -13,8 +14,8 @@ import { api } from "@/lib/api";
 
 interface Props { adminCity: string; adminState: string; }
 interface University { id: number; name: string; }
-interface Driver { id: number; nome: string; email: string; status?: string; }
-interface Vehicle { id: number; plate: string; name?: string | null; active?: boolean; }
+interface Driver { id: number; nome: string; email: string; status?: string; mustChangePassword?: boolean; }
+interface Vehicle { id: number; plate: string; name?: string | null; active?: boolean; maintenanceBlocked?: boolean; }
 interface PickupPoint { id: number; name: string; address?: string | null; type: "ida" | "volta"; active: boolean; universityId?: number | null; }
 interface Schedule { id: number; time: string; type: "ida" | "volta"; active: boolean; university?: University | null; }
 interface RouteItem {
@@ -65,7 +66,7 @@ export default function AdminSchedules({ adminCity, adminState }: Props) {
       setRoutes(routesRes.data ?? []);
       setUniversities(universitiesRes.data ?? []);
       setDrivers(driversRes.data ?? []);
-      setVehicles((vehiclesRes.data ?? []).filter((vehicle: Vehicle) => vehicle.active !== false));
+      setVehicles((vehiclesRes.data ?? []).filter((vehicle: Vehicle) => vehicle.active !== false && !vehicle.maintenanceBlocked));
       setPoints(pointsRes.data ?? []);
     } catch (error: any) {
       toast({ title: "Erro ao carregar horários", description: error?.response?.data?.error ?? "Não foi possível buscar rotas e cadastros.", variant: "destructive" });
@@ -154,7 +155,7 @@ export default function AdminSchedules({ adminCity, adminState }: Props) {
           <div className="w-full overflow-x-auto">
             <Table className="min-w-[1050px]">
               <TableHeader><TableRow><TableHead>Rota</TableHead><TableHead>Horário</TableHead><TableHead>Universidade</TableHead><TableHead>Motorista</TableHead><TableHead>Veículo</TableHead><TableHead>Pontos</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Ações</TableHead></TableRow></TableHeader>
-              <TableBody>{orderedRoutes.map((route) => (
+              <TableBody>{<PaginatedContent label="Rotas" pageSize={10} table colSpan={8}>{orderedRoutes.map((route) => (
                 <TableRow key={route.id}>
                   <TableCell><p className="font-medium text-foreground">{route.name}</p><p className="text-xs text-muted-foreground">{route.city?.name ?? adminCity}</p></TableCell>
                   <TableCell><p>{route.schedule?.time}</p><p className="text-xs text-muted-foreground">{route.schedule?.type === "volta" ? "Volta" : "Ida"}</p></TableCell>
@@ -163,9 +164,9 @@ export default function AdminSchedules({ adminCity, adminState }: Props) {
                   <TableCell>{route.vehicle ? `${route.vehicle.name ?? "Veículo"} · ${route.vehicle.plate}` : "Sem veículo"}</TableCell>
                   <TableCell><div className="flex flex-wrap gap-1">{(route.points ?? []).length ? route.points!.map((item) => <Badge key={item.pickupPoint.id} variant="secondary">{item.pickupPoint.name}</Badge>) : <span className="text-xs text-muted-foreground">Nenhum ponto</span>}</div></TableCell>
                   <TableCell>{route.active ? "Ativa" : "Inativa"}</TableCell>
-                  <TableCell className="text-right"><Button variant="ghost" size="sm" onClick={() => handleEdit(route)}><Pencil className="w-4 h-4" /></Button></TableCell>
+                  <TableCell className="text-right"><Button variant="ghost" size="sm" aria-label={`Editar rota ${route.name}`} onClick={() => handleEdit(route)}><Pencil className="w-4 h-4" /></Button></TableCell>
                 </TableRow>
-              ))}</TableBody>
+              ))}</PaginatedContent>}</TableBody>
             </Table>
           </div>
         )}
@@ -176,12 +177,12 @@ export default function AdminSchedules({ adminCity, adminState }: Props) {
           <DialogHeader><DialogTitle>{form.id ? "Editar rota" : "Nova rota"}</DialogTitle><DialogDescription>Salve horário, universidade, motorista, veículo e pontos em uma única operação.</DialogDescription></DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-2 sm:col-span-2"><Label>Nome da rota</Label><Input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} required /></div>
-              <div className="space-y-2"><Label>Horário</Label><Input type="time" value={form.time} onChange={(event) => setForm((current) => ({ ...current, time: event.target.value }))} required /></div>
-              <div className="space-y-2"><Label>Tipo</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.type} onChange={(event) => setForm((current) => ({ ...current, type: event.target.value as "ida" | "volta", pointIds: [] }))}><option value="ida">Ida</option><option value="volta">Volta</option></select></div>
-              <div className="space-y-2 sm:col-span-2"><Label>Universidade</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.universityId} onChange={(event) => setForm((current) => ({ ...current, universityId: event.target.value, pointIds: [] }))}><option value="">Sem universidade</option>{universities.map((university) => <option key={university.id} value={university.id}>{university.name}</option>)}</select></div>
-              <div className="space-y-2"><Label>Motorista</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.driverId} onChange={(event) => setForm((current) => ({ ...current, driverId: event.target.value }))}><option value="">Sem motorista</option>{drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.nome}</option>)}</select></div>
-              <div className="space-y-2"><Label>Veículo</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.vehicleId} onChange={(event) => setForm((current) => ({ ...current, vehicleId: event.target.value }))}><option value="">Sem veículo</option>{vehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicle.name ?? vehicle.plate} · {vehicle.plate}</option>)}</select></div>
+              <div className="space-y-2 sm:col-span-2"><Label htmlFor="field-adminschedules-1">Nome da rota</Label><Input id="field-adminschedules-1" value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} required /></div>
+              <div className="space-y-2"><Label htmlFor="field-adminschedules-2">Horário</Label><Input id="field-adminschedules-2" type="time" value={form.time} onChange={(event) => setForm((current) => ({ ...current, time: event.target.value }))} required /></div>
+              <div className="space-y-2"><Label htmlFor="field-adminschedules-3">Tipo</Label><select id="field-adminschedules-3" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.type} onChange={(event) => setForm((current) => ({ ...current, type: event.target.value as "ida" | "volta", pointIds: [] }))}><option value="ida">Ida</option><option value="volta">Volta</option></select></div>
+              <div className="space-y-2 sm:col-span-2"><Label htmlFor="field-adminschedules-4">Universidade</Label><select id="field-adminschedules-4" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.universityId} onChange={(event) => setForm((current) => ({ ...current, universityId: event.target.value, pointIds: [] }))}><option value="">Sem universidade</option>{universities.map((university) => <option key={university.id} value={university.id}>{university.name}</option>)}</select></div>
+              <div className="space-y-2"><Label htmlFor="field-adminschedules-5">Motorista</Label><select id="field-adminschedules-5" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.driverId} onChange={(event) => setForm((current) => ({ ...current, driverId: event.target.value }))}><option value="">Sem motorista</option>{drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.nome}</option>)}</select></div>
+              <div className="space-y-2"><Label htmlFor="field-adminschedules-6">Veículo</Label><select id="field-adminschedules-6" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.vehicleId} onChange={(event) => setForm((current) => ({ ...current, vehicleId: event.target.value }))}><option value="">Sem veículo</option>{vehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicle.name ?? vehicle.plate} · {vehicle.plate}</option>)}</select></div>
               <div className="space-y-2 sm:col-span-2">
                 <Label className="flex items-center gap-2"><MapPin className="w-4 h-4" /> Pontos da rota</Label>
                 <div className="rounded-lg border border-border p-3 space-y-2 max-h-52 overflow-y-auto">
@@ -194,7 +195,7 @@ export default function AdminSchedules({ adminCity, adminState }: Props) {
                 </div>
                 <p className="text-xs text-muted-foreground">Esses pontos serão oferecidos ao aluno ao montar a semana.</p>
               </div>
-              <div className="space-y-2 sm:col-span-2"><Label>Status</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={String(form.active)} onChange={(event) => setForm((current) => ({ ...current, active: event.target.value === "true" }))}><option value="true">Ativa</option><option value="false">Inativa</option></select></div>
+              <div className="space-y-2 sm:col-span-2"><Label htmlFor="field-adminschedules-7">Status</Label><select id="field-adminschedules-7" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={String(form.active)} onChange={(event) => setForm((current) => ({ ...current, active: event.target.value === "true" }))}><option value="true">Ativa</option><option value="false">Inativa</option></select></div>
             </div>
             <DialogFooter><Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={saving}>Cancelar</Button><Button type="submit" disabled={saving}>{saving ? "Salvando..." : "Salvar"}</Button></DialogFooter>
           </form>

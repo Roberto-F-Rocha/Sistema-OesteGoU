@@ -1,7 +1,14 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "../lib/prisma";
+import { hasTransportPriority } from "../services/priorityService";
+import { ensureTrips } from "../services/tripService";
+import { localDate } from "../utils/tripDate";
 import { createAuditLog, getRequestAuditData } from "../utils/audit";
 import type { Prisma } from "@prisma/client";
+import { routeConfigurationChanged } from "../services/routeConfigurationService";
+import { z } from "zod";
+const optionalVehicleText = z.string().trim().max(180).nullable().optional().transform((value) => value === undefined ? undefined : value || null);
+const vehicleSchema = z.object({ plate: z.string().trim().min(1, "Informe a placa").max(15).transform((value) => value.toUpperCase()), name: optionalVehicleText, model: optionalVehicleText, capacity: z.coerce.number().int().positive("Capacidade deve ser um inteiro maior que zero"), active: z.boolean().optional(), cityId: z.coerce.number().int().positive().optional() });
 
 function maskCpf(cpf) {
   if (!cpf) return null;
@@ -58,6 +65,8 @@ function getPickupPointWhere(req) {
 
 export async function getAdminDashboard(req, res) {
   if (!ensureAdmin(req, res)) return;
+  const date = localDate();
+  await ensureTrips(date);
 
   const cityIds = req.allowedCities ?? [req.user.cityId];
 
@@ -67,7 +76,7 @@ export async function getAdminDashboard(req, res) {
     prisma.user.count({ where: { role: "admin", cityId: { in: cityIds } } }),
     prisma.vehicle.count({ where: { cityId: { in: cityIds } } }),
     prisma.transportRoute.count({ where: { cityId: { in: cityIds } } }),
-    prisma.reservation.count({ where: { user: { cityId: { in: cityIds } }, status: "confirmed" } }),
+    prisma.tripOccurrence.count({ where: { serviceDate: date, user: { cityId: { in: cityIds }, status: "active" }, status: "confirmed" } }),
     prisma.user.count({ where: { cityId: { in: cityIds }, status: "pending" } }),
     prisma.cityAgreement.count({
       where: {
@@ -88,12 +97,16 @@ export async function listAdminUsers(req, res) {
   const cityIds = req.allowedCities ?? [req.user.cityId];
   const { role, status, cityId } = req.query;
   const targetCityIds = cityId ? [Number(cityId)] : cityIds;
+  if (targetCityIds.some((id) => !cityIds.includes(id))) return res.status(403).json({ error: "Cidade não permitida" });
   const users = await prisma.user.findMany({
     where: { cityId: { in: targetCityIds }, ...(role ? { role: String(role) as any } : {}), ...(status ? { status: String(status) as any } : {}) },
-    select: { id: true, nome: true, email: true, role: true, status: true, cpf: true, phone: true, institution: true, city: true, createdAt: true },
+    select: { id: true, nome: true, email: true, role: true, status: true, mustChangePassword: true, cpf: true, phone: true, institution: true, cityId: true, accessibilityCategories: true, accessibilityNeeds: true, city: true, createdAt: true },
     orderBy: { createdAt: "desc" },
   });
-  return res.json(users.map((u) => ({ ...u, cpf: maskCpf(u.cpf), phone: maskPhone(u.phone) })));
+  return res.json(users.map((u) => {
+    const { accessibilityCategories, accessibilityNeeds, ...profile } = u;
+    return { ...profile, cpf: maskCpf(u.cpf), phone: maskPhone(u.phone), ...(u.cityId === req.user.cityId && u.role === "student" ? { accessibilityCategories, accessibilityNeeds, hasPriority: hasTransportPriority(u) } : {}) };
+  }));
 }
 
 export async function updateUserStatus(req, res) {
@@ -133,12 +146,15 @@ export async function listVehicles(req, res) {
 
 export async function createVehicle(req, res) {
   if (!ensureAdmin(req, res)) return;
-  const { plate, name, model, capacity, cityId } = req.body;
+  const parsed = vehicleSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+  const { plate, name, model, capacity, cityId, active } = parsed.data;
   const selectedCityId = cityId ? Number(cityId) : req.user.cityId;
   const cityIds = req.allowedCities ?? [req.user.cityId];
   if (!cityIds.includes(selectedCityId)) return res.status(403).json({ error: "Cidade não permitida" });
   if (!plate || !capacity) return res.status(400).json({ error: "Placa e capacidade são obrigatórias" });
-  const vehicle = await prisma.vehicle.create({ data: { plate, name, model, capacity: Number(capacity), cityId: selectedCityId }, include: { city: true } });
+  if (!Number.isInteger(Number(capacity)) || Number(capacity) < 1) return res.status(400).json({ error: "Capacidade deve ser um número inteiro maior que zero" });
+  const vehicle = await prisma.vehicle.create({ data: { plate, name, model, capacity: Number(capacity), cityId: selectedCityId, active: active ?? true }, include: { city: true } });
   await createAuditLog({ userId: req.user.id, cityId: req.user.cityId, action: "create", entity: "Vehicle", entityId: vehicle.id, description: "Veículo cadastrado", ...getRequestAuditData(req, res) });
   return res.status(201).json(vehicle);
 }
@@ -146,11 +162,17 @@ export async function createVehicle(req, res) {
 export async function updateVehicle(req, res) {
   if (!ensureAdmin(req, res)) return;
   const id = parseId(req.params.id);
-  const { plate, name, model, capacity, active } = req.body;
+  if (!id) return res.status(400).json({ error: "Veículo inválido" });
+  const parsed = vehicleSchema.omit({ cityId: true }).partial().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+  const { plate, name, model, capacity, active } = parsed.data;
+  if (capacity !== undefined && (!Number.isInteger(Number(capacity)) || Number(capacity) < 1)) return res.status(400).json({ error: "Capacidade deve ser um número inteiro maior que zero" });
   const cityIds = req.allowedCities ?? [req.user.cityId];
   const vehicle = await prisma.vehicle.findUnique({ where: { id } });
   if (!vehicle || !cityIds.includes(vehicle.cityId)) return res.status(404).json({ error: "Veículo não encontrado" });
   const updated = await prisma.vehicle.update({ where: { id }, data: { plate, name, model, capacity: capacity !== undefined ? Number(capacity) : undefined, active }, include: { city: true } });
+  const routes = await prisma.transportRoute.findMany({ where: { OR: [{ vehicleId: id }, { runs: { some: { vehicleId: id, serviceDate: { gte: localDate() } } } }] }, select: { id: true } });
+  for (const route of routes) await routeConfigurationChanged(route.id);
   await createAuditLog({ userId: req.user.id, cityId: req.user.cityId, action: "update", entity: "Vehicle", entityId: id, description: "Veículo atualizado", ...getRequestAuditData(req, res) });
   return res.json(updated);
 }

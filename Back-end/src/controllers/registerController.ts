@@ -4,6 +4,8 @@ import { validateFile, basicContentScan } from "../middlewares/uploadSecurity";
 import { moderateUploadedFile } from "../services/contentModerationService";
 import { createAuditLog, getRequestAuditData } from "../utils/audit";
 import { registerSchema } from "../validators/userSchemas";
+import { notifyCityAdministrators } from "../services/notificationService";
+import { sameName } from "../utils/textComparison";
 
 function getRegistrationFiles(req) {
   const files = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
@@ -75,7 +77,9 @@ export async function registerUser(req, res) {
       }
     }
 
-    const city = await prisma.city.upsert({
+    const existingCities = await prisma.city.findMany({ where: { state: data.state } });
+    const canonicalCity = existingCities.find((item) => sameName(item.name, data.city));
+    const city = canonicalCity ?? await prisma.city.upsert({
       where: {
         name_state: {
           name: data.city,
@@ -102,6 +106,8 @@ export async function registerUser(req, res) {
           phone: data.phone,
           birthDate: data.birthDate ? new Date(`${data.birthDate}T12:00:00.000Z`) : undefined,
           institution: data.institution,
+          accessibilityCategories: data.accessibilityCategories,
+          accessibilityNeeds: data.accessibilityCategories.length ? data.accessibilityNeeds || null : null,
           cep: data.cep,
           street: data.street,
           number: data.number,
@@ -117,7 +123,7 @@ export async function registerUser(req, res) {
           type: "profile_photo",
           status: "approved",
           fileName: photo.originalname,
-          fileData: photo.buffer,
+          fileData: new Uint8Array(photo.buffer),
           mimeType: photo.mimetype,
           sizeBytes: photo.size,
           moderationStatus: photoModeration.provider === "external" ? "approved" : "not_required",
@@ -130,7 +136,7 @@ export async function registerUser(req, res) {
           type: "enrollment_proof",
           status: "pending",
           fileName: enrollmentProof.originalname,
-          fileData: enrollmentProof.buffer,
+          fileData: new Uint8Array(enrollmentProof.buffer),
           mimeType: enrollmentProof.mimetype,
           sizeBytes: enrollmentProof.size,
           moderationStatus: proofModeration.provider === "external" ? "approved" : "not_required",
@@ -144,6 +150,8 @@ export async function registerUser(req, res) {
 
       return { user: userWithPhoto, enrollmentDocument };
     });
+
+    await notifyCityAdministrators(city.id, { title: "Novo aluno aguardando aprovação", message: `${result.user.nome} enviou o cadastro e o comprovante de matrícula para análise.`, link: "/admin/documentos", metadata: { source: "student_registration", studentId: result.user.id, documentId: result.enrollmentDocument.id } });
 
     await createAuditLog({
       userId: result.user.id,

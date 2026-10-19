@@ -1,5 +1,10 @@
 import { prisma } from "../lib/prisma";
+import { z } from "zod";
+import { sameName } from "../utils/textComparison";
 import { createAuditLog, getRequestAuditData } from "../utils/audit";
+
+const optionalText = (max: number) => z.string().trim().max(max).nullable().optional().transform((value) => value === "" ? null : value);
+const addressSchema = z.object({ addressCity: optionalText(120), addressState: z.union([z.string().regex(/^[A-Z]{2}$/), z.literal(""), z.null()]).optional().transform((value) => value === "" ? null : value), cep: z.union([z.string().regex(/^\d{5}-?\d{3}$/), z.literal(""), z.null()]).optional().transform((value) => value === "" ? null : value), street: optionalText(180), number: optionalText(20), neighborhood: optionalText(120) });
 
 function allowedCityIds(req): number[] {
   return req.allowedCities ?? (req.user?.cityId ? [req.user.cityId] : []);
@@ -49,6 +54,8 @@ export async function listPickupPoints(req, res) {
 }
 
 export async function createPickupPoint(req, res) {
+  const parsedAddress = addressSchema.safeParse(req.body);
+  if (!parsedAddress.success) return res.status(400).json({ error: "Confira os campos do endereço, a UF e o CEP." });
   const cityIds = allowedCityIds(req);
   const cityId = parseId(req.body?.cityId) ?? req.user?.cityId;
   const type: "ida" | "volta" = req.body?.type === "volta" ? "volta" : "ida";
@@ -64,14 +71,17 @@ export async function createPickupPoint(req, res) {
   try {
     await validateUniversity(universityId, cityId, type);
 
-    const duplicate = await prisma.pickupPoint.findFirst({
-      where: { cityId, type, name: { equals: name, mode: "insensitive" } },
+    const candidates = await prisma.pickupPoint.findMany({
+      where: { cityId, type },
+      select: { name: true },
     });
+    const duplicate = candidates.some((candidate) => sameName(candidate.name, name));
     if (duplicate) return res.status(409).json({ error: "Já existe um ponto com este nome e tipo na cidade" });
 
     const point = await prisma.pickupPoint.create({
       data: {
         name,
+        ...parsedAddress.data,
         address: req.body?.address ? String(req.body.address).trim() : undefined,
         latitude,
         longitude,
@@ -101,6 +111,8 @@ export async function createPickupPoint(req, res) {
 }
 
 export async function updatePickupPoint(req, res) {
+  const parsedAddress = addressSchema.safeParse(req.body);
+  if (!parsedAddress.success) return res.status(400).json({ error: "Confira os campos do endereço, a UF e o CEP." });
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: "ID inválido" });
 
@@ -124,20 +136,22 @@ export async function updatePickupPoint(req, res) {
   try {
     await validateUniversity(universityId, cityId, type);
 
-    const duplicate = await prisma.pickupPoint.findFirst({
+    const candidates = await prisma.pickupPoint.findMany({
       where: {
         id: { not: id },
         cityId,
         type,
-        name: { equals: name, mode: "insensitive" },
       },
+      select: { name: true },
     });
+    const duplicate = candidates.some((candidate) => sameName(candidate.name, name));
     if (duplicate) return res.status(409).json({ error: "Já existe um ponto com este nome e tipo na cidade" });
 
     const updated = await prisma.pickupPoint.update({
       where: { id },
       data: {
         name,
+        ...parsedAddress.data,
         address: req.body?.address === undefined ? undefined : String(req.body.address ?? "").trim() || null,
         latitude,
         longitude,

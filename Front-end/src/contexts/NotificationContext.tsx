@@ -1,12 +1,13 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
 import { socket } from "@/services/socket";
 import { useAuth } from "@/contexts/AuthContext";
+import { notificationLink } from "@/lib/notificationLink";
 
 export interface AppNotification {
-  id?: number;
+  id: number;
   title: string;
   message: string;
   type?: "info" | "success" | "warning" | "error";
@@ -15,21 +16,15 @@ export interface AppNotification {
   metadata?: Record<string, unknown> | null;
   createdAt?: string;
 }
-
 interface NotificationContextType {
-  notifications: AppNotification[];
-  unreadCount: number;
-  loading: boolean;
-  soundEnabled: boolean;
-  refreshNotifications: () => Promise<void>;
-  markAsRead: (id: number) => Promise<void>;
-  markAllAsRead: () => Promise<void>;
-  enableNotificationSound: () => Promise<boolean>;
-  disableNotificationSound: () => void;
-  toggleNotificationSound: () => Promise<void>;
-  testNotificationSound: () => Promise<void>;
+  notifications: AppNotification[]; unreadCount: number; loading: boolean; error: string | null;
+  soundEnabled: boolean; hasMore: boolean;
+  refreshNotifications: () => Promise<void>; loadMore: () => Promise<void>;
+  markAsRead: (id: number) => Promise<void>; markAllAsRead: () => Promise<void>;
+  openNotification: (notification: AppNotification) => Promise<void>;
+  enableNotificationSound: () => Promise<boolean>; disableNotificationSound: () => void;
+  toggleNotificationSound: () => Promise<void>; testNotificationSound: () => Promise<void>;
 }
-
 const NotificationContext = createContext<NotificationContextType | null>(null);
 const NOTIFICATION_SOUND_SRC = "/sounds/notification-horn.mp3";
 let audioUnlocked = false;
@@ -71,190 +66,137 @@ async function playHorn(audioRef?: HTMLAudioElement | null) {
   }
 }
 
-function isExternalNotification(notification: AppNotification, user?: any) {
-  if (!user?.role) return false;
-  const metadata = notification.metadata ?? {};
-  const source = String(metadata.source ?? "");
-  const senderRole = String(metadata.senderRole ?? "");
-  const senderId = metadata.senderId ? Number(metadata.senderId) : null;
-
-  if (senderId && user?.id && senderId === Number(user.id)) return false;
-
-  if (user.role === "student") {
-    if (source === "student_attendance_self" || source === "reservation_created" || source === "roundtrip_created") return false;
-    if (senderRole === "admin" || senderRole === "driver") return true;
-    return source.startsWith("driver_") || source.startsWith("admin_") || source === "driver_pending_students";
-  }
-
-  if (user.role === "driver") {
-    if (senderRole === "admin" || senderRole === "student") return true;
-    return source.startsWith("admin_") || source.startsWith("student_") || source === "admin_push" || source.includes("reservation") || source.includes("attendance");
-  }
-
-  if (user.role === "admin") {
-    if (senderRole === "driver" || senderRole === "student") return true;
-    return source.startsWith("driver_") || source.startsWith("student_") || source.includes("reservation") || source.includes("attendance") || source.includes("document");
-  }
-
-  return false;
-}
 
 export function NotificationProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated: authenticated, user } = useAuth();
+  const userId = authenticated && !user?.mustChangePassword ? user?.id : undefined;
   const navigate = useNavigate();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const items = useRef<AppNotification[]>([]);
+  const knownIds = useRef(new Set<number>());
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [cursor, setCursor] = useState<number | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem("oestegou_notification_sound") === "enabled");
-  const pendingSoundRef = useRef(false);
   const hornAudioRef = useRef<HTMLAudioElement | null>(null);
+  const revision = useRef(0);
+  const sequence = useRef(0);
+  const currentUser = useRef(userId);
+  currentUser.current = userId;
+
+  function store(next: AppNotification[]) { items.current = next; setNotifications(next); }
+  const refreshNotifications = useCallback(async () => {
+    if (!userId) return;
+    const request = ++sequence.current; const startRevision = revision.current;
+    try {
+      const { data } = await api.get("/notifications/my");
+      if (currentUser.current !== userId || request !== sequence.current || startRevision !== revision.current) return;
+      const next: AppNotification[] = data.notifications ?? [];
+      next.forEach((item) => knownIds.current.add(item.id));
+      // Keep previously loaded pages when refreshing the first page.
+      const oldest = next.at(-1)?.id;
+      const older = oldest ? items.current.filter((item) => item.id < oldest) : [];
+      store([...next, ...older]);
+      setCursor((previous) => older.length ? previous : data.nextCursor ?? null);
+      setUnreadCount(data.unreadCount ?? 0); setError(null);
+    } catch { if (currentUser.current === userId && request === sequence.current && startRevision === revision.current) setError("Não foi possível atualizar as notificações. Tente novamente."); }
+    finally { if (currentUser.current === userId) setLoading(false); }
+  }, [userId]);
+
+  useEffect(() => {
+    revision.current++; sequence.current++; knownIds.current.clear(); store([]); setUnreadCount(0); setCursor(null); setError(null);
+    if (!userId) { setLoading(false); return; }
+    setLoading(true); void refreshNotifications();
+    const refresh = () => { void refreshNotifications(); };
+    const interval = window.setInterval(refresh, 20000);
+    socket.on("connect", refresh); window.addEventListener("online", refresh); window.addEventListener("focus", refresh);
+    const pushMessage = (event: MessageEvent) => { if (event.data?.type === "notification:push") refresh(); };
+    navigator.serviceWorker?.addEventListener("message", pushMessage);
+    return () => { window.clearInterval(interval); socket.off("connect", refresh); window.removeEventListener("online", refresh); window.removeEventListener("focus", refresh); navigator.serviceWorker?.removeEventListener("message", pushMessage); };
+  }, [userId, refreshNotifications]);
 
   useEffect(() => {
     hornAudioRef.current = createHornAudio();
-    return () => {
-      if (hornAudioRef.current) {
-        hornAudioRef.current.pause();
-        hornAudioRef.current.src = "";
-        hornAudioRef.current = null;
-      }
-    };
+    return () => { hornAudioRef.current?.pause(); hornAudioRef.current = null; };
   }, []);
 
-  const refreshNotifications = useCallback(async () => {
-    if (!isAuthenticated) {
-      setNotifications([]);
-      setUnreadCount(0);
-      return;
-    }
-    try {
-      setLoading(true);
-      const { data } = await api.get("/notifications/my");
-      setNotifications(data.notifications ?? []);
-      setUnreadCount(data.unreadCount ?? 0);
-    } finally {
-      setLoading(false);
-    }
-  }, [isAuthenticated]);
-
-  useEffect(() => { refreshNotifications(); }, [refreshNotifications]);
+  useEffect(() => {
+    if (!userId || !soundEnabled) return;
+    const unlock = () => { if (!audioUnlocked) void unlockAudio(hornAudioRef.current); };
+    window.addEventListener("pointerdown", unlock); window.addEventListener("keydown", unlock);
+    return () => { window.removeEventListener("pointerdown", unlock); window.removeEventListener("keydown", unlock); };
+  }, [userId, soundEnabled]);
 
   async function enableNotificationSound() {
     const unlocked = await unlockAudio(hornAudioRef.current);
-    if (unlocked) {
-      localStorage.setItem("oestegou_notification_sound", "enabled");
-      setSoundEnabled(true);
-      await playHorn(hornAudioRef.current);
-      toast.success("Som ativado", { description: "Você ouvirá a buzina nas notificações externas." });
-    } else {
-      toast.error("Som bloqueado", { description: "O navegador bloqueou o áudio. Confira as permissões de som do site." });
-    }
+    if (unlocked) { localStorage.setItem("oestegou_notification_sound", "enabled"); setSoundEnabled(true); await playHorn(hornAudioRef.current); }
+    else toast.error("Som bloqueado. Confira a permissão de áudio do navegador.");
     return unlocked;
   }
+  function disableNotificationSound() { localStorage.removeItem("oestegou_notification_sound"); setSoundEnabled(false); }
+  async function toggleNotificationSound() { if (soundEnabled) disableNotificationSound(); else await enableNotificationSound(); }
+  async function testNotificationSound() { await enableNotificationSound(); }
 
-  function disableNotificationSound() {
-    localStorage.removeItem("oestegou_notification_sound");
-    setSoundEnabled(false);
-    pendingSoundRef.current = false;
-    toast.info("Som desativado", { description: "As notificações continuarão chegando sem buzina." });
-  }
-
-  async function toggleNotificationSound() {
-    if (soundEnabled) {
-      disableNotificationSound();
-      return;
-    }
-    await enableNotificationSound();
-  }
-
-  async function testNotificationSound() {
-    const unlocked = audioUnlocked || await unlockAudio(hornAudioRef.current);
-    if (unlocked) {
-      localStorage.setItem("oestegou_notification_sound", "enabled");
-      setSoundEnabled(true);
-      await playHorn(hornAudioRef.current);
-    } else {
-      toast.error("Som bloqueado", { description: "Clique em ativar buzina e confira a permissão de áudio do navegador." });
-    }
-  }
+  const applyRead = useCallback((data: { id?: number; throughId?: number; readAt: string }) => {
+    revision.current++;
+    let changed = 0;
+    const next = items.current.map((item) => {
+      if (item.id === data.id || data.throughId !== undefined && item.id <= data.throughId) {
+        if (!item.readAt) changed++;
+        return { ...item, readAt: item.readAt || data.readAt };
+      }
+      return item;
+    });
+    store(next); setUnreadCount((count) => Math.max(0, count - changed));
+    // The server count also includes pages not yet loaded.
+    void refreshNotifications();
+  }, [refreshNotifications]);
 
   useEffect(() => {
-    if (!isAuthenticated || !soundEnabled) return;
-    async function handleFirstInteraction() {
-      const unlocked = await unlockAudio(hornAudioRef.current);
-      if (unlocked && pendingSoundRef.current) {
-        pendingSoundRef.current = false;
-        await playHorn(hornAudioRef.current);
-      }
+    if (!userId) return;
+    function receive(notification: AppNotification) {
+      if (!notification.id || knownIds.current.has(notification.id)) return;
+      knownIds.current.add(notification.id); revision.current++;
+      store([notification, ...items.current]);
+      if (!notification.readAt) setUnreadCount((count) => count + 1);
+      const self = Number(notification.metadata?.senderId) === userId || notification.metadata?.source === "weekly_plan_created";
+      if (soundEnabled && audioUnlocked && !self) void playHorn(hornAudioRef.current);
+      toast(notification.title || "Nova notificação", { description: notification.message, action: { label: "Abrir", onClick: () => navigate(notificationLink(notification.link, user?.role)) } });
     }
-    window.addEventListener("click", handleFirstInteraction);
-    window.addEventListener("keydown", handleFirstInteraction);
-    window.addEventListener("touchend", handleFirstInteraction);
-    return () => {
-      window.removeEventListener("click", handleFirstInteraction);
-      window.removeEventListener("keydown", handleFirstInteraction);
-      window.removeEventListener("touchend", handleFirstInteraction);
-    };
-  }, [isAuthenticated, soundEnabled]);
-
-  function resolveRoute(notification: AppNotification) {
-    if (notification.link) return notification.link;
-    if (notification.metadata?.routeId) return user?.role === "admin" ? "/admin/horarios" : "/aluno";
-    if (notification.metadata?.scheduleId) return "/aluno";
-    return user?.role === "admin" ? "/admin" : user?.role === "driver" ? "/motorista/notificacoes" : "/aluno/notificacoes";
-  }
-
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    async function handleNewNotification(notification: AppNotification) {
-      if (soundEnabled && isExternalNotification(notification, user)) {
-        if (audioUnlocked) await playHorn(hornAudioRef.current);
-        else pendingSoundRef.current = true;
-      }
-      setNotifications((current) => {
-        if (notification.id && current.some((item) => item.id === notification.id)) return current;
-        return [notification, ...current];
-      });
-      setUnreadCount((count) => count + 1);
-      toast(notification.title || "Nova notificação", {
-        description: notification.message,
-        action: { label: "Abrir", onClick: () => navigate(resolveRoute(notification)) },
-      });
-    }
-    function handleTripReminder(data: { message?: string }) {
-      toast("Sua viagem está próxima", { description: data.message || "Seu ônibus sai em breve!", action: { label: "Ver viagem", onClick: () => navigate("/aluno") } });
-    }
-    function handleCapacityAlert(data: any) {
-      toast.warning("Alerta de lotação", { description: data.current && data.capacity ? `Ônibus com ${data.current}/${data.capacity}` : "Capacidade excedida", action: { label: "Ver rota", onClick: () => navigate("/admin/horarios") } });
-    }
-    socket.on("notification:new", handleNewNotification);
-    socket.on("trip:reminder", handleTripReminder);
-    socket.on("route:capacity-alert", handleCapacityAlert);
-    socket.on("admin:capacity-alert", handleCapacityAlert);
-    return () => {
-      socket.off("notification:new", handleNewNotification);
-      socket.off("trip:reminder", handleTripReminder);
-      socket.off("route:capacity-alert", handleCapacityAlert);
-      socket.off("admin:capacity-alert", handleCapacityAlert);
-    };
-  }, [isAuthenticated, navigate, user, soundEnabled]);
+    socket.on("notification:new", receive); socket.on("notification:read", applyRead);
+    return () => { socket.off("notification:new", receive); socket.off("notification:read", applyRead); };
+  }, [userId, user?.role, soundEnabled, navigate, applyRead]);
 
   async function markAsRead(id: number) {
-    await api.patch(`/notifications/${id}/read`);
-    setNotifications((current) => current.map((item) => item.id === id ? { ...item, readAt: new Date().toISOString() } : item));
-    setUnreadCount((count) => Math.max(0, count - 1));
+    if (items.current.find((item) => item.id === id)?.readAt) return;
+    const { data } = await api.patch(`/notifications/${id}/read`);
+    if (currentUser.current === userId) applyRead({ id, readAt: data.readAt });
   }
-
   async function markAllAsRead() {
-    await api.patch("/notifications/read-all");
-    const now = new Date().toISOString();
-    setNotifications((current) => current.map((item) => ({ ...item, readAt: item.readAt ?? now })));
-    setUnreadCount(0);
+    const { data } = await api.patch("/notifications/read-all");
+    if (currentUser.current === userId) applyRead(data);
   }
-
-  const value = useMemo(() => ({ notifications, unreadCount, loading, soundEnabled, refreshNotifications, markAsRead, markAllAsRead, enableNotificationSound, disableNotificationSound, toggleNotificationSound, testNotificationSound }), [notifications, unreadCount, loading, soundEnabled, refreshNotifications]);
-  return <NotificationContext.Provider value={value}>{children}</NotificationContext.Provider>;
+  async function openNotification(notification: AppNotification) {
+    try { if (!notification.readAt) await markAsRead(notification.id); }
+    catch { toast.error("Não foi possível marcar como lida."); }
+    navigate(notificationLink(notification.link, user?.role));
+  }
+  async function loadMore() {
+    if (!cursor || loading) return;
+    const startRevision = revision.current;
+    try {
+      setLoading(true);
+      const { data } = await api.get(`/notifications/my?before=${cursor}`);
+      if (currentUser.current !== userId || startRevision !== revision.current) return;
+      const extra: AppNotification[] = data.notifications.filter((item: AppNotification) => !items.current.some((old) => old.id === item.id));
+      extra.forEach((item) => knownIds.current.add(item.id)); store([...items.current, ...extra]);
+      setCursor(data.nextCursor ?? null); setUnreadCount(data.unreadCount); setError(null);
+    } catch { setError("Não foi possível carregar mais notificações."); }
+    finally { setLoading(false); }
+  }
+  return <NotificationContext.Provider value={{ notifications, unreadCount, loading, error, soundEnabled, hasMore: cursor !== null, refreshNotifications, loadMore, markAsRead, markAllAsRead, openNotification, enableNotificationSound, disableNotificationSound, toggleNotificationSound, testNotificationSound }}>{children}</NotificationContext.Provider>;
 }
-
 export function useNotifications() {
   const ctx = useContext(NotificationContext);
   if (!ctx) throw new Error("useNotifications must be used within NotificationProvider");

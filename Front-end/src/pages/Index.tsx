@@ -1,78 +1,35 @@
-import { motion } from "framer-motion";
-import { Bus, ArrowRight, Users, MapPin, Shield, GraduationCap, Truck } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { ArrowRight, Bell, Bus, CalendarCheck, Check, GraduationCap, MapPin, ShieldCheck, Truck } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import Brand from "@/components/Brand";
+import DisplayPreferences from "@/components/DisplayPreferences";
+import InstallApp from "@/components/InstallApp";
 
 export default function Index() {
-  const navigate = useNavigate();
-
-  return (
-    <div className="min-h-screen bg-background">
-      {/* Hero */}
-      <header className="relative overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-br from-primary/10 via-background to-secondary/10" />
-        <nav className="relative z-10 container mx-auto flex items-center justify-between py-4">
-          <div className="flex items-center gap-2">
-            <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center">
-              <Bus className="w-5 h-5 text-primary-foreground" />
-            </div>
-            <span className="font-heading font-bold text-xl text-foreground">OesteGoU</span>
-          </div>
-          <Button onClick={() => navigate("/login")} size="sm">
-            Entrar <ArrowRight className="w-4 h-4 ml-1" />
-          </Button>
-        </nav>
-
-        <div className="relative z-10 container mx-auto py-16 md:py-24 text-center">
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="max-w-2xl mx-auto">
-            <h1 className="text-4xl md:text-5xl font-heading font-bold text-foreground leading-tight">
-              Transporte Universitário{" "}
-              <span className="text-primary">Inteligente</span>
-            </h1>
-            <p className="text-lg text-muted-foreground mt-4 max-w-lg mx-auto">
-              Gerencie rotas, confirme presença e acompanhe escalas de forma simples e organizada.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-3 justify-center mt-8">
-              <Button size="lg" onClick={() => navigate("/login")} className="font-heading">
-                Acessar Sistema <ArrowRight className="w-5 h-5 ml-2" />
-              </Button>
-            </div>
-          </motion.div>
+  return <div className="min-h-screen bg-background">
+    <a href="#home-content" className="skip-link">Ir para o conteúdo</a>
+    <header className="border-b bg-card"><nav aria-label="Navegação inicial" className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-8"><Brand /><div className="flex items-center gap-2"><InstallApp /><DisplayPreferences /><Button asChild><Link to="/login">Entrar<ArrowRight aria-hidden="true" /></Link></Button></div></nav></header>
+    <main id="home-content" tabIndex={-1}>
+      <section className="mx-auto grid max-w-7xl items-center gap-10 px-4 py-12 sm:px-8 lg:grid-cols-[1.1fr_1fr] lg:gap-16 lg:py-20">
+        <div>
+          <span className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/5 px-3 py-1.5 text-sm font-medium text-primary"><Bus aria-hidden="true" className="h-4 w-4" />Transporte universitário conectado</span>
+          <h1 className="mt-6 max-w-2xl text-4xl font-semibold leading-tight tracking-tight sm:text-5xl lg:text-6xl">O caminho para estudar começa com <span className="text-primary">mais organização.</span></h1>
+          <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted-foreground">Viagens, horários e avisos em um só lugar. Uma experiência simples para alunos, motoristas e municípios.</p>
+          <div className="mt-8 flex flex-col gap-3 sm:flex-row"><Button asChild size="lg"><Link to="/login">Acessar o sistema<ArrowRight aria-hidden="true" /></Link></Button><Button asChild size="lg" variant="outline"><Link to="/cadastro/aluno">Criar conta de aluno</Link></Button></div>
+          <p className="mt-5 flex items-center gap-2 text-sm text-muted-foreground"><ShieldCheck aria-hidden="true" className="h-4 w-4 shrink-0" />Acesso individual e gestão pelo seu município.</p>
         </div>
-      </header>
-
-      {/* Features */}
-      <section className="container mx-auto py-16">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {[
-            { icon: GraduationCap, title: "Para Alunos", desc: "Confirme presença, veja horários e receba notificações sobre sua rota." },
-            { icon: Truck, title: "Para Motoristas", desc: "Acesse sua escala semanal e veja a lista de alunos para cada viagem." },
-            { icon: Shield, title: "Para Administradores", desc: "Gerencie alunos, motoristas, rotas e escalas em um só lugar." },
-          ].map((f, i) => (
-            <motion.div
-              key={f.title}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2 + i * 0.1 }}
-              className="bg-card border border-border rounded-xl p-6 text-center"
-            >
-              <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto mb-4">
-                <f.icon className="w-7 h-7 text-primary" />
-              </div>
-              <h3 className="font-heading font-semibold text-foreground mb-2">{f.title}</h3>
-              <p className="text-sm text-muted-foreground">{f.desc}</p>
-            </motion.div>
-          ))}
+        <div className="relative min-w-0 rounded-3xl border bg-card p-5 shadow-xl shadow-slate-200/60 sm:p-8">
+          <div className="flex items-start justify-between gap-4 border-b pb-5"><div><p className="text-xs font-semibold uppercase tracking-widest text-primary">Sua jornada</p><h2 className="mt-2 text-xl font-semibold">Da sua cidade à universidade</h2></div><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary text-primary-foreground"><Bus aria-hidden="true" className="h-6 w-6" /></span></div>
+          <ol className="my-7 space-y-6">{[{ icon: MapPin, title: "Seu ponto de embarque", text: "Localização e horário sempre à mão." }, { icon: CalendarCheck, title: "Sua grade semanal", text: "Presença automática e alterações por data." }, { icon: GraduationCap, title: "Sua instituição", text: "Ida e volta organizadas para a sua rotina." }].map(({ icon: Icon, title, text }, index) => <li key={title} className="relative flex items-start gap-4">{index < 2 && <span aria-hidden="true" className="absolute bottom-[-1.5rem] left-[1.35rem] top-11 border-l-2 border-dashed border-border" />}<span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border bg-background"><Icon aria-hidden="true" className="h-5 w-5 text-primary" /></span><div className="pt-1"><h3 className="font-semibold">{title}</h3><p className="mt-1 text-sm text-muted-foreground">{text}</p></div></li>)}</ol>
+          <div className="flex items-start gap-3 rounded-xl border border-primary/15 bg-primary/5 p-4"><Bell aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-primary" /><p className="text-sm leading-relaxed">Receba avisos de atrasos, mudanças na viagem e atualizações importantes.</p></div>
         </div>
       </section>
-
-      {/* Footer */}
-      <footer className="border-t border-border py-6">
-        <div className="container mx-auto flex items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Bus className="w-4 h-4" />
-          <span>OesteGoU © 2026 — Transporte Universitário</span>
-        </div>
-      </footer>
-    </div>
-  );
+      <section aria-labelledby="home-profiles" className="border-y bg-card"><div className="mx-auto max-w-7xl px-4 py-12 sm:px-8"><div className="mb-8 max-w-2xl"><p className="text-xs font-semibold uppercase tracking-widest text-primary">Uma plataforma, três perspectivas</p><h2 id="home-profiles" className="mt-3 text-3xl font-semibold">Cada pessoa encontra o que precisa.</h2></div><div className="grid gap-5 md:grid-cols-3">{[
+        { icon: GraduationCap, title: "Para quem estuda", text: "Organize a grade, avise ausências e acompanhe seus documentos.", items: ["Viagens por data", "Cadastro e acessibilidade", "Avisos sobre sua rota"] },
+        { icon: Truck, title: "Para quem conduz", text: "Consulte a escala e os passageiros e registre os embarques.", items: ["Lista por viagem e turno", "Embarque com QR Code", "Avisos de atraso e manutenção"] },
+        { icon: ShieldCheck, title: "Para quem administra", text: "Coordene o transporte do município com informações reunidas.", items: ["Rotas, veículos e responsáveis", "Matrículas e solicitações", "Relatórios e histórico de ações"] },
+      ].map(({ icon: Icon, title, text, items }) => <article key={title} className="rounded-2xl border bg-background/60 p-6"><Icon aria-hidden="true" className="h-7 w-7 text-primary" /><h3 className="mt-5 text-xl font-semibold">{title}</h3><p className="mt-3 text-sm leading-relaxed text-muted-foreground">{text}</p><ul className="mt-5 space-y-3">{items.map((item) => <li key={item} className="flex items-start gap-2 text-sm"><Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />{item}</li>)}</ul></article>)}</div></div></section>
+    </main>
+    <footer className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-7 text-sm text-muted-foreground sm:px-8"><Brand /><span>© {new Date().getFullYear()} OesteGoU · Transporte universitário</span></footer>
+  </div>;
 }

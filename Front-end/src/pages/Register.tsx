@@ -1,13 +1,17 @@
-import { useMemo, useRef, useState } from "react";
+import StepForm, { FormStep } from "@/components/StepForm";
+import PublicLayout from "@/components/PublicLayout";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Bus, Camera, FileText, GraduationCap, Loader2, Search, Upload, X } from "lucide-react";
+import { Bus, Camera, FileText, GraduationCap, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { rnInstitutions } from "@/data/institutions";
 import { api } from "@/lib/api";
+import AccessibilityFields, { type AccessibilityData } from "@/components/AccessibilityFields";
+import AddressFields from "@/components/AddressFields";
+import Autocomplete from "@/components/Autocomplete";
 
 export type Role = "student" | "driver" | "admin";
 
@@ -27,9 +31,15 @@ export default function Register({ role }: RegisterProps) {
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [docFile, setDocFile] = useState<File | null>(null);
   const [institutionQuery, setInstitutionQuery] = useState("");
-  const [institutionOpen, setInstitutionOpen] = useState(false);
-  const [cepLoading, setCepLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [institutions, setInstitutions] = useState<string[]>([]);
+  const [catalogError, setCatalogError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api.get<{ institutions: string[] }>("/registration/options").then(({ data }) => { if (active) setInstitutions(data.institutions); }).catch(() => { if (active) setCatalogError(true); });
+    return () => { active = false; };
+  }, []);
+  const [accessibility, setAccessibility] = useState<AccessibilityData>({ accessibilityCategories: [], accessibilityNeeds: "" });
 
   const [form, setForm] = useState({
     name: "",
@@ -49,11 +59,11 @@ export default function Register({ role }: RegisterProps) {
 
   const filteredInstitutions = useMemo(() => {
     const query = institutionQuery.trim().toLowerCase();
-    if (!query) return rnInstitutions.slice(0, 8);
-    return rnInstitutions
+    if (!query) return institutions.slice(0, 8);
+    return institutions
       .filter((name) => name.toLowerCase().includes(query))
       .slice(0, 8);
-  }, [institutionQuery]);
+  }, [institutionQuery, institutions]);
 
   if (role !== "student") {
     return (
@@ -116,47 +126,6 @@ export default function Register({ role }: RegisterProps) {
     setDocFile(file);
   };
 
-  const formatCep = (value: string) => {
-    const digits = value.replace(/\D/g, "").slice(0, 8);
-    return digits.length > 5 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits;
-  };
-
-  const fetchCep = async (raw: string) => {
-    const masked = formatCep(raw);
-    setForm((current) => ({ ...current, cep: masked }));
-    const digits = masked.replace(/\D/g, "");
-
-    if (digits.length !== 8) {
-      setForm((current) => ({ ...current, city: "", state: "" }));
-      return;
-    }
-
-    setCepLoading(true);
-    try {
-      const response = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
-      if (!response.ok) throw new Error("Falha ao consultar CEP");
-      const data = await response.json();
-
-      if (data.erro) {
-        setForm((current) => ({ ...current, city: "", state: "" }));
-        toast({ title: "CEP não encontrado", description: "Verifique o CEP digitado.", variant: "destructive" });
-        return;
-      }
-
-      setForm((current) => ({
-        ...current,
-        city: data.localidade || "",
-        state: data.uf || "",
-        street: current.street || data.logradouro || "",
-        neighborhood: current.neighborhood || data.bairro || "",
-      }));
-    } catch {
-      toast({ title: "Erro ao buscar CEP", description: "Tente novamente ou verifique sua conexão.", variant: "destructive" });
-    } finally {
-      setCepLoading(false);
-    }
-  };
-
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
 
@@ -171,12 +140,12 @@ export default function Register({ role }: RegisterProps) {
     }
 
     if (!form.institution) {
-      toast({ title: "Instituição obrigatória", description: "Selecione sua instituição na lista.", variant: "destructive" });
+      toast({ title: "Instituição obrigatória", description: "Informe sua instituição de ensino.", variant: "destructive" });
       return;
     }
 
     if (!form.city || !form.state) {
-      toast({ title: "CEP inválido", description: "Informe um CEP válido antes de continuar.", variant: "destructive" });
+      toast({ title: "Endereço incompleto", description: "Informe a cidade e a UF antes de continuar.", variant: "destructive" });
       return;
     }
 
@@ -195,6 +164,8 @@ export default function Register({ role }: RegisterProps) {
     payload.append("city", form.city);
     payload.append("state", form.state);
     payload.append("password", form.password);
+    payload.append("accessibilityCategories", JSON.stringify(accessibility.accessibilityCategories));
+    payload.append("accessibilityNeeds", accessibility.accessibilityNeeds);
     payload.append("photo", photoFile);
     payload.append("enrollmentProof", docFile);
 
@@ -223,33 +194,13 @@ export default function Register({ role }: RegisterProps) {
   };
 
   return (
-    <div className="min-h-screen bg-background flex flex-col items-center justify-center p-4 py-8">
-      <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-md">
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-primary mb-3">
-            <Bus className="w-7 h-7 text-primary-foreground" />
-          </div>
-          <h1 className="text-2xl font-heading font-bold text-foreground">OesteGoU</h1>
-          <p className="text-muted-foreground text-sm mt-1">Criar conta de aluno</p>
-        </div>
+    <PublicLayout wide>
+      <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-3xl">
+        <div className="mb-7 space-y-3"><p className="text-xs font-semibold uppercase tracking-widest text-primary">Primeiro acesso</p><h1 className="text-3xl font-semibold">Crie sua conta de aluno</h1><p className="text-sm leading-relaxed text-muted-foreground">Preencha as quatro etapas. Você pode voltar para revisar antes de enviar.</p><p className="text-xs text-muted-foreground">Os campos com * são obrigatórios.</p></div>
+        
 
-        <div className="flex items-center justify-between mb-4 p-3 rounded-lg border border-border bg-card">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center">
-              <GraduationCap className="w-5 h-5 text-primary" />
-            </div>
-            <div>
-              <p className="font-heading font-semibold text-foreground text-sm">Aluno</p>
-              <p className="text-xs text-muted-foreground">Cadastro sujeito à aprovação</p>
-            </div>
-          </div>
-          <button type="button" onClick={() => navigate("/login")} className="text-xs text-muted-foreground hover:text-foreground transition-colors">
-            ← Voltar
-          </button>
-        </div>
-
-        <motion.form onSubmit={handleSubmit} className="space-y-4 bg-card p-6 rounded-xl border border-border">
-          <div className="space-y-2">
+        <StepForm onSubmit={handleSubmit} busy={submitting} validateStep={(index) => index === 0 && !photoFile ? "Adicione sua foto antes de continuar." : index === 2 && !docFile ? "Envie o comprovante de matr\u00edcula antes de continuar." : null}>
+<FormStep title="Seus dados"><div className="space-y-2">
             <Label>Foto <span className="text-destructive">*</span></Label>
             <div className="flex items-center gap-4">
               <div className="relative w-24 h-24 rounded-full overflow-hidden border-2 border-dashed border-border bg-muted/30 flex items-center justify-center shrink-0">
@@ -272,116 +223,37 @@ export default function Register({ role }: RegisterProps) {
               </div>
             </div>
           </div>
-
-          <div className="space-y-2">
+<div className="space-y-2">
             <Label htmlFor="name">Nome completo <span className="text-destructive">*</span></Label>
-            <Input id="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required minLength={3} maxLength={120} />
+            <Input autoComplete="name" id="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required minLength={3} maxLength={120} />
           </div>
-
-          <div className="space-y-2">
+<div className="space-y-2">
             <Label htmlFor="cpf">CPF <span className="text-destructive">*</span></Label>
             <Input id="cpf" placeholder="000.000.000-00" value={form.cpf} onChange={(e) => setForm({ ...form, cpf: e.target.value })} required />
           </div>
-
-          <div className="space-y-2">
+<div className="space-y-2">
             <Label htmlFor="birthDate">Data de nascimento <span className="text-destructive">*</span></Label>
             <Input id="birthDate" type="date" value={form.birthDate} max={new Date().toISOString().split("T")[0]} onChange={(e) => setForm({ ...form, birthDate: e.target.value })} required />
           </div>
-
-          <div className="space-y-2">
+<div className="space-y-2">
             <Label htmlFor="email">E-mail <span className="text-destructive">*</span></Label>
-            <Input id="email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
+            <Input autoComplete="email" id="email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
           </div>
-
-          <div className="space-y-2">
+<div className="space-y-2">
             <Label htmlFor="phone">Telefone <span className="text-destructive">*</span></Label>
-            <Input id="phone" placeholder="(00) 00000-0000" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required />
+            <Input autoComplete="tel" inputMode="tel" id="phone" placeholder="(00) 00000-0000" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required />
           </div>
-
-          <div className="space-y-2 relative">
-            <Label htmlFor="institution">Instituição <span className="text-destructive">*</span></Label>
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <Input
-                id="institution"
-                className="pl-9"
-                placeholder="Digite para buscar (ex: UFRN, IFRN...)"
-                value={institutionQuery}
-                onFocus={() => setInstitutionOpen(true)}
-                onBlur={() => setTimeout(() => setInstitutionOpen(false), 150)}
-                onChange={(e) => {
-                  setInstitutionQuery(e.target.value);
-                  setForm({ ...form, institution: "" });
-                  setInstitutionOpen(true);
-                }}
-                autoComplete="off"
-                required
-              />
-            </div>
-            {institutionOpen && filteredInstitutions.length > 0 && (
-              <ul className="absolute z-10 w-full mt-1 max-h-56 overflow-auto rounded-md border border-border bg-popover shadow-lg">
-                {filteredInstitutions.map((institution) => (
-                  <li key={institution}>
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        setForm({ ...form, institution });
-                        setInstitutionQuery(institution);
-                        setInstitutionOpen(false);
-                      }}
-                      className="w-full text-left px-3 py-2 text-sm hover:bg-accent hover:text-accent-foreground transition-colors"
-                    >
-                      {institution}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {institutionOpen && institutionQuery && filteredInstitutions.length === 0 && (
-              <p className="text-xs text-muted-foreground">Nenhuma instituição encontrada.</p>
-            )}
-          </div>
-
-          <div className="pt-2 border-t border-border space-y-3">
-            <h3 className="text-sm font-semibold text-foreground">Endereço</h3>
-            <div className="space-y-2">
-              <Label htmlFor="cep">CEP <span className="text-destructive">*</span></Label>
-              <div className="relative">
-                <Input id="cep" placeholder="00000-000" value={form.cep} onChange={(e) => fetchCep(e.target.value)} maxLength={9} required />
-                {cepLoading && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-muted-foreground" />}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2">
-                <Label htmlFor="city">Cidade</Label>
-                <Input id="city" value={form.city} readOnly disabled placeholder="Preenchido pelo CEP" className="bg-muted/50 cursor-not-allowed" />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="state">Estado</Label>
-                <Input id="state" value={form.state} readOnly disabled placeholder="UF" className="bg-muted/50 cursor-not-allowed" />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="street">Rua <span className="text-destructive">*</span></Label>
-              <Input id="street" value={form.street} onChange={(e) => setForm({ ...form, street: e.target.value })} required />
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              <div className="space-y-2">
-                <Label htmlFor="number">Número <span className="text-destructive">*</span></Label>
-                <Input id="number" value={form.number} onChange={(e) => setForm({ ...form, number: e.target.value })} required />
-              </div>
-              <div className="space-y-2 col-span-2">
-                <Label htmlFor="neighborhood">Bairro <span className="text-destructive">*</span></Label>
-                <Input id="neighborhood" value={form.neighborhood} onChange={(e) => setForm({ ...form, neighborhood: e.target.value })} required />
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2">
+<div className="space-y-2">
+            <Label htmlFor="password">Senha <span className="text-destructive">*</span></Label>
+            <Input autoComplete="new-password" id="password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required minLength={8} />
+          </div></FormStep>
+<FormStep title="Endereço"><div className="sm:col-span-2"><AddressFields value={form} onChange={(address) => setForm((current) => ({ ...current, ...address }))} required disabled={submitting} /></div></FormStep>
+<FormStep title="Estudos"><div className="sm:col-span-2"><Autocomplete id="institution" label="Instituição" value={institutionQuery} required
+            options={filteredInstitutions.map((name) => ({ value: name, label: name }))}
+            onChange={(institution) => { setInstitutionQuery(institution); setForm((current) => ({ ...current, institution })); }}
+            onSelect={(option) => { setInstitutionQuery(option.value); setForm((current) => ({ ...current, institution: option.value })); }}
+            hint={catalogError ? "Sugestões indisponíveis. Informe o nome completo da instituição." : "Digite para filtrar as instituições de ensino."} /></div>
+<div className="space-y-2">
             <Label>Comprovante de matrícula <span className="text-destructive">*</span></Label>
             <input ref={docInputRef} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={handleDocument} className="hidden" />
             <Button type="button" variant="outline" onClick={() => docInputRef.current?.click()} className="w-full justify-start">
@@ -389,23 +261,10 @@ export default function Register({ role }: RegisterProps) {
               {docFile ? <span className="truncate">{docFile.name}</span> : "Enviar comprovante"}
             </Button>
             <p className="text-xs text-muted-foreground">PDF, JPG, PNG ou WEBP, até 5 MB</p>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="password">Senha <span className="text-destructive">*</span></Label>
-            <Input id="password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required minLength={8} />
-          </div>
-
-          <Button type="submit" className="w-full" disabled={submitting || cepLoading}>
-            {submitting ? "Enviando cadastro..." : "Criar conta"}
-          </Button>
-
-          <p className="text-xs text-center text-muted-foreground">
-            Já tem conta?{" "}
-            <button type="button" onClick={() => navigate("/login")} className="text-primary hover:underline font-medium">Entrar</button>
-          </p>
-        </motion.form>
+          </div></FormStep>
+<FormStep title="Apoio e envio"><div className="sm:col-span-2"><AccessibilityFields value={accessibility} onChange={setAccessibility} disabled={submitting} id="register-accessibility" /></div></FormStep>
+</StepForm>
       </motion.div>
-    </div>
+    </PublicLayout>
   );
 }

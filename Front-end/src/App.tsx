@@ -1,3 +1,5 @@
+import { lazy, Suspense } from "react";
+import PageLoading from "@/components/PageLoading";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes, Navigate } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -5,20 +7,30 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { NotificationProvider } from "@/contexts/NotificationContext";
-import Index from "./pages/Index";
-import Login from "./pages/Login";
-import Register from "./pages/Register";
-import AdminDashboard from "./pages/AdminDashboard";
-import StudentDashboard from "./pages/StudentDashboard";
-import DriverDashboard from "./pages/DriverDashboard";
-import NotFound from "./pages/NotFound";
+import { AppearanceProvider } from "@/contexts/AppearanceContext";
+import { AppInstallProvider } from "@/contexts/AppInstallContext";
+import AppStatus from "@/components/AppStatus";
+import AppErrorBoundary from "@/components/AppErrorBoundary";
+
+const Index = lazy(() => import("./pages/Index"));
+const Login = lazy(() => import("./pages/Login"));
+const Register = lazy(() => import("./pages/Register"));
+const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
+const StudentDashboard = lazy(() => import("./pages/StudentDashboard"));
+const DriverDashboard = lazy(() => import("./pages/DriverDashboard"));
+const NotFound = lazy(() => import("./pages/NotFound"));
+const ChangePassword = lazy(() => import("./pages/ChangePassword"));
+const RecoverPassword = lazy(() => import("./pages/RecoverPassword"));
+const AppEntry = lazy(() => import("./pages/AppEntry"));
 
 const queryClient = new QueryClient();
 
 function ProtectedRoute({ children, role }: { children: React.ReactNode; role: string }) {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, isLoading } = useAuth();
+  if (isLoading) return <p className="p-6">Carregando...</p>;
   if (!isAuthenticated) return <Navigate to="/login" />;
   if (user?.role !== role) return <Navigate to="/login" />;
+  if (user.mustChangePassword) return <Navigate to="/alterar-senha" replace />;
   return <>{children}</>;
 }
 
@@ -26,7 +38,11 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<Index />} />
+      <Route path="/app/*" element={<AppEntry />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/alterar-senha" element={<ChangePassword />} />
+      <Route path="/recuperar-acesso" element={<RecoverPassword />} />
+      <Route path="/redefinir-senha" element={<RecoverPassword />} />
       <Route path="/cadastro/aluno" element={<Register role="student" />} />
       <Route path="/cadastro/motorista" element={<Navigate to="/login" replace />} />
       <Route path="/cadastro/admin" element={<Navigate to="/login" replace />} />
@@ -40,17 +56,18 @@ function AppRoutes() {
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
-    <BrowserRouter>
+    <AppearanceProvider><AppErrorBoundary><AppInstallProvider><BrowserRouter>
       <AuthProvider>
         <NotificationProvider>
           <TooltipProvider>
             <Toaster />
             <Sonner position="bottom-right" richColors expand={false} closeButton offset={20} />
-            <AppRoutes />
+            <AppStatus />
+            <Suspense fallback={<PageLoading />}><AppRoutes /></Suspense>
           </TooltipProvider>
         </NotificationProvider>
       </AuthProvider>
-    </BrowserRouter>
+    </BrowserRouter></AppInstallProvider></AppErrorBoundary></AppearanceProvider>
   </QueryClientProvider>
 );
 

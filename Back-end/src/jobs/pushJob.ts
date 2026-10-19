@@ -1,8 +1,12 @@
 import cron from "node-cron";
 import { NotificationType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
-import { sendPushToUser } from "../services/pushService";
+import { ensureTrips } from "../services/tripService";
+import { localDate } from "../utils/tripDate";
 import { createNotification } from "../services/notificationService";
+import { renewAgreements } from "../controllers/cityAgreementController";
+import { notifyOverdueEnrollments } from "../controllers/enrollmentController";
+import { suspensionFor } from "../services/operationService";
 
 const TIME_ZONE = "America/Fortaleza";
 const DAY_NAMES: Record<string, string> = {
@@ -36,7 +40,7 @@ function scheduleMinutes(time?: string | null) {
   return hour * 60 + minute;
 }
 
-async function reminderAlreadySent(userId: number, reservationId: number) {
+async function reminderAlreadySent(userId: number, tripId: number, departure: Date) {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const recent = await prisma.notification.findMany({
     where: {
@@ -53,19 +57,24 @@ async function reminderAlreadySent(userId: number, reservationId: number) {
       metadata &&
       typeof metadata === "object" &&
       !Array.isArray(metadata) &&
-      Number((metadata as Record<string, unknown>).reservationId) === reservationId,
+      Number((metadata as Record<string, unknown>).tripId) === tripId &&
+      (metadata as Record<string, unknown>).departureAt === departure.toISOString(),
     );
   });
 }
 
-export function startPushJobs() {
-  cron.schedule("*/5 * * * *", async () => {
+export async function runPushJobs(now = new Date()) {
     try {
-      const now = new Date();
       const local = getLocalClock(now);
+      const serviceDate = localDate(now);
+      await renewAgreements();
+      await notifyOverdueEnrollments();
+      await ensureTrips(serviceDate, now);
 
-      const reservations = await prisma.reservation.findMany({
+      const reservations = await prisma.tripOccurrence.findMany({
         where: {
+          serviceDate,
+          user: { status: "active" },
           status: "confirmed",
           dayOfWeek: local.dayOfWeek,
           route: { active: true, schedule: { active: true } },
@@ -77,16 +86,21 @@ export function startPushJobs() {
       });
 
       for (const reservation of reservations) {
-        const schedule = reservation.route?.schedule ?? reservation.schedule;
+        if (reservation.route && await suspensionFor(prisma, reservation.route, serviceDate)) continue;
+        const schedule = reservation.schedule;
         const departure = scheduleMinutes(schedule?.time);
         if (departure === null) continue;
 
-        const diffMinutes = departure - local.minutes;
+        const run = reservation.routeId ? await prisma.routeRun.findUnique({ where: { routeId_serviceDate: { routeId: reservation.routeId, serviceDate } } }) : null;
+        if (run?.boardingState === "closed") continue;
+        const effectiveDeparture = new Date(reservation.departureAt.getTime() + (run?.delayMinutes ?? 0) * 60000);
+        const diffMinutes = (effectiveDeparture.getTime() - now.getTime()) / 60000;
         if (diffMinutes <= 0 || diffMinutes > 60) continue;
-        if (await reminderAlreadySent(reservation.userId, reservation.id)) continue;
+        if (await reminderAlreadySent(reservation.userId, reservation.id, effectiveDeparture)) continue;
 
-        const link = "/aluno";
-        const message = `Seu ônibus sai às ${schedule?.time}. Falta menos de uma hora.`;
+        const link = `/aluno?date=${serviceDate}`;
+        const expectedTime = new Intl.DateTimeFormat("pt-BR", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit" }).format(effectiveDeparture);
+        const message = `Seu ônibus tem saída prevista às ${expectedTime}${run?.delayMinutes ? ` (${run.delayMinutes} minutos de atraso)` : ""}. Falta no máximo uma hora.`;
 
         await createNotification({
           userId: reservation.userId,
@@ -96,6 +110,9 @@ export function startPushJobs() {
           link,
           metadata: {
             source: "trip_reminder",
+            tripId: reservation.id,
+            departureAt: effectiveDeparture.toISOString(),
+            serviceDate,
             reservationId: reservation.id,
             routeId: reservation.routeId,
             scheduleId: reservation.scheduleId,
@@ -103,16 +120,6 @@ export function startPushJobs() {
             departureTime: schedule?.time,
           },
         });
-
-        try {
-          await sendPushToUser(reservation.userId, {
-            title: "Sua viagem está próxima",
-            body: message,
-            url: link,
-          });
-        } catch (pushError) {
-          console.error("Falha no push web do lembrete; notificação interna foi mantida", pushError);
-        }
 
         await prisma.analyticsEvent.create({
           data: {
@@ -129,5 +136,16 @@ export function startPushJobs() {
     } catch (error) {
       console.error("Erro no cron de lembrete de viagem", error);
     }
-  });
+}
+
+export function startPushJobs() {
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try { await runPushJobs(); } finally { running = false; }
+  };
+  cron.schedule("*/5 * * * *", run, { timezone: TIME_ZONE });
+  // Catch up after a server restart instead of waiting for the next interval.
+  void run();
 }

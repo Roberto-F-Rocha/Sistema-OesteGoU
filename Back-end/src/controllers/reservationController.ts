@@ -1,12 +1,15 @@
 import { NotificationType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
-import { emitToAdmins, emitToCity, emitToRoute, emitToUser } from "../lib/socket";
-import { createNotification, notifyUsers as notifyManyUsers } from "../services/notificationService";
+import { randomUUID } from "node:crypto";
+import { canUseRoute } from "../services/partnershipService";
+import { ensureTrips } from "../services/tripService";
+import { localDate } from "../utils/tripDate";
+import { emitToCity, emitToRoute, emitToUser } from "../lib/socket";
+import { createNotification } from "../services/notificationService";
 import { createAuditLog, getRequestAuditData } from "../utils/audit";
 import {
   createReservationSchema,
   createRoundTripReservationSchema,
-  cancelReservationSchema,
 } from "../validators/reservationSchemas";
 
 function tripLabel(type) {
@@ -27,18 +30,12 @@ function shiftFromTime(time) {
 
 async function notifyUser(userId: number, title: string, message: string, type: NotificationType = NotificationType.info, metadata: Record<string, unknown> = {}) {
   const notification = await createNotification({ userId, title, message, type, metadata });
-  emitToUser(userId, "notification:new", notification);
   return notification;
 }
 
-async function notifyUsers(userIds: Array<number | null | undefined>, title: string, message: string, type: NotificationType = NotificationType.info, metadata: Record<string, unknown> = {}) {
-  const uniqueUserIds = Array.from(new Set(userIds.filter((userId): userId is number => typeof userId === "number")));
-  if (uniqueUserIds.length === 0) return;
-  await notifyManyUsers(uniqueUserIds, { title, message, type, metadata });
-  uniqueUserIds.forEach((userId) => emitToUser(userId, "notification:new", { title, message, type, metadata }));
-}
-
 async function buildRouteLivePayload(routeId: number, reservationId?: number) {
+  const serviceDate = localDate();
+  await ensureTrips(serviceDate);
   const route = await prisma.transportRoute.findUnique({
     where: { id: routeId },
     include: {
@@ -47,17 +44,18 @@ async function buildRouteLivePayload(routeId: number, reservationId?: number) {
       driver: { select: { id: true, nome: true, email: true } },
       schedule: { include: { university: true } },
       points: { include: { pickupPoint: true }, orderBy: { order: "asc" } },
-      reservations: {
+      trips: {
+        where: { serviceDate, user: { status: "active" } },
         include: { user: { select: { id: true, nome: true, email: true, phone: true, institution: true, city: true } }, pickupPoint: true },
         orderBy: [{ dayOfWeek: "asc" }, { createdAt: "asc" }],
       },
     },
   });
   if (!route) return null;
-  const confirmedCount = route.reservations.filter((item) => item.status === "confirmed").length;
-  const pendingCount = route.reservations.filter((item) => item.status === "pending").length;
+  const confirmedCount = route.trips.filter((item) => item.status === "confirmed").length;
+  const pendingCount = 0;
   const capacity = route.vehicle?.capacity ?? null;
-  return { routeId: route.id, reservationId, route, cityId: route.cityId, driverId: route.driverId, scheduleId: route.scheduleId, scheduleType: route.schedule?.type, scheduleTime: route.schedule?.time, shift: shiftFromTime(route.schedule?.time), capacity, currentCount: confirmedCount, pendingCount, overcapacity: Boolean(capacity && confirmedCount > capacity), reservations: route.reservations };
+  return { serviceDate, routeId: route.id, reservationId, cityId: route.cityId, driverId: route.driverId, scheduleId: route.scheduleId, capacity, currentCount: confirmedCount, pendingCount, overcapacity: Boolean(capacity && confirmedCount > capacity) };
 }
 
 async function emitRouteLiveUpdate(routeId: number, reservationId?: number, eventName = "driver:route-updated") {
@@ -69,77 +67,13 @@ async function emitRouteLiveUpdate(routeId: number, reservationId?: number, even
   return payload;
 }
 
-async function emitOccupancy(routeId, reservationId, scheduleId, dayOfWeek, status = "pending") {
+async function emitOccupancy(routeId, reservationId, scheduleId, dayOfWeek, status = "confirmed") {
   const payload = await emitRouteLiveUpdate(routeId, reservationId, "driver:route-updated");
   if (!payload) return;
   const occupancyPayload = { reservationId, routeId, cityId: payload.cityId, scheduleId, dayOfWeek, status, capacity: payload.capacity, currentCount: payload.currentCount, pendingCount: payload.pendingCount, overcapacity: payload.overcapacity };
   emitToRoute(routeId, "route:occupancy-updated", occupancyPayload);
   emitToCity(payload.cityId, "route:occupancy-updated", occupancyPayload);
   if (payload.driverId) emitToUser(payload.driverId, "route:occupancy-updated", occupancyPayload);
-}
-
-async function notifyDriverAttendanceChange(reservation, action: "confirmed" | "canceled") {
-  const route = reservation.route;
-  const driverId = route?.driverId;
-  if (!driverId) return;
-
-  const isConfirmed = action === "confirmed";
-  const student = reservation.user;
-  const schedule = reservation.schedule;
-  const pickupPoint = reservation.pickupPoint?.name ?? "ponto não informado";
-  const routeName = route?.name ?? "rota não informada";
-  const universityName = schedule?.university?.name ?? "universidade não informada";
-  const studentName = student?.nome ?? "Aluno";
-  const studentPhone = student?.phone ? ` · Tel: ${student.phone}` : "";
-  const studentInstitution = student?.institution ? ` · ${student.institution}` : "";
-  const actionText = isConfirmed ? "CONFIRMOU presença" : "marcou NÃO VOU";
-
-  const message = `${studentName}${studentInstitution}${studentPhone} ${actionText} na ${tripLabel(schedule?.type)} de ${reservation.dayOfWeek ?? "dia não informado"} às ${schedule?.time ?? "--:--"}. Rota: ${routeName}. Ponto: ${pickupPoint}. Universidade: ${universityName}.`;
-
-  await notifyUser(
-    driverId,
-    isConfirmed ? "Aluno confirmou presença" : "Aluno marcou não vou",
-    message,
-    isConfirmed ? NotificationType.success : NotificationType.warning,
-    {
-      source: "student_attendance_driver",
-      senderRole: "student",
-      senderId: reservation.userId,
-      reservationId: reservation.id,
-      routeId: reservation.routeId,
-      studentId: reservation.userId,
-      studentName,
-      studentPhone: student?.phone ?? null,
-      studentInstitution: student?.institution ?? null,
-      pickupPoint,
-      routeName,
-      universityName,
-      status: action,
-      actionText,
-      dayOfWeek: reservation.dayOfWeek,
-      scheduleTime: schedule?.time,
-      tripType: schedule?.type,
-    },
-  );
-
-  emitToUser(driverId, "driver:attendance-changed", { reservationId: reservation.id, routeId: reservation.routeId, studentId: reservation.userId, studentName, status: action, actionText, pickupPoint, routeName, dayOfWeek: reservation.dayOfWeek, scheduleTime: schedule?.time, tripType: schedule?.type });
-}
-
-async function notifyStudentAttendanceChange(reservation, action: "confirmed" | "canceled") {
-  const isConfirmed = action === "confirmed";
-  const schedule = reservation.schedule;
-  await notifyUser(reservation.userId, isConfirmed ? "Presença confirmada" : "Ausência registrada", isConfirmed ? `${reservation.dayOfWeek ?? "Dia selecionado"}: sua ${tripLabel(schedule?.type)} às ${schedule?.time ?? "--:--"} foi confirmada.` : `${reservation.dayOfWeek ?? "Dia selecionado"}: sua ${tripLabel(schedule?.type)} às ${schedule?.time ?? "--:--"} foi marcada como não vou.`, isConfirmed ? NotificationType.success : NotificationType.warning, { source: "student_attendance_self", reservationId: reservation.id, routeId: reservation.routeId, scheduleId: reservation.scheduleId, dayOfWeek: reservation.dayOfWeek, scheduleTime: schedule?.time, tripType: schedule?.type, status: action });
-}
-
-async function notifyRouteOvercapacity({ route, schedule, reservation, dayOfWeek, currentCount, capacity }) {
-  const admins = await prisma.user.findMany({ where: { role: "admin", cityId: route.cityId, status: "active" }, select: { id: true } });
-  const existingPassengers = await prisma.reservation.findMany({ where: { routeId: route.id, status: "confirmed" }, select: { userId: true } });
-  const recipients = [reservation.userId, route.driverId, ...admins.map((admin) => admin.id), ...existingPassengers.map((passenger) => passenger.userId)];
-  const payload = { reservationId: reservation.id, scheduleId: schedule.id, routeId: route.id, cityId: route.cityId, dayOfWeek, capacity, currentCount, overcapacity: currentCount > capacity, scheduleTime: schedule.time, tripType: schedule.type };
-  await notifyUsers(recipients, "Ônibus superlotado", `${dayOfWeek ?? "Dia selecionado"}: a ${tripLabel(schedule.type)} às ${schedule.time} ultrapassou a capacidade do ônibus (${currentCount}/${capacity}).`, NotificationType.warning, payload);
-  emitToRoute(route.id, "route:capacity-alert", payload);
-  emitToCity(route.cityId, "route:capacity-alert", payload);
-  emitToAdmins("admin:capacity-alert", payload);
 }
 
 async function validateReservationInput(tx, user, input, expectedType) {
@@ -150,14 +84,14 @@ async function validateReservationInput(tx, user, input, expectedType) {
   if (!route) throw new Error("Rota não encontrada");
   if (!route.active) throw new Error("Rota inativa");
   if (route.scheduleId !== schedule.id) throw new Error("A rota não pertence ao horário informado");
-  if (route.cityId !== user.cityId) throw new Error("A rota não pertence à sua cidade");
+  if (!await canUseRoute(tx, user.cityId, route)) throw new Error("A rota não está disponível para sua cidade");
   const activePoints = route.points.filter((item) => item.pickupPoint?.active !== false);
   const matchingPoints = activePoints.filter((item) => item.pickupPoint?.type === expectedType);
   if (input.pickupPointId) {
     const routePoint = matchingPoints.find((item) => item.pickupPointId === input.pickupPointId);
     if (!routePoint) throw new Error(expectedType === "ida" ? "Ponto de ida não pertence à rota" : "Ponto de volta não pertence à rota");
     const point = routePoint.pickupPoint;
-    if (point.cityId !== user.cityId) throw new Error("Ponto não pertence à sua cidade");
+    if (point.cityId !== route.cityId) throw new Error("Ponto não pertence à cidade da rota");
     if (point.type !== schedule.type) throw new Error("Ponto incompatível com o tipo do horário");
     if (point.type === "volta" && schedule.universityId && point.universityId !== schedule.universityId) throw new Error("Ponto de volta não pertence à universidade selecionada");
   } else if (matchingPoints.length > 1) throw new Error(expectedType === "ida" ? "Selecione um ponto de ida" : "Selecione um ponto de volta");
@@ -178,27 +112,21 @@ export async function createReservation(req, res) {
   if (routeId && !route) return res.status(404).json({ error: "Rota não encontrada" });
   if (route && !route.active) return res.status(400).json({ error: "Rota inativa" });
   if (route && route.scheduleId !== scheduleId) return res.status(400).json({ error: "A rota não pertence ao horário informado" });
-  if (route && route.cityId !== user.cityId) return res.status(403).json({ error: "A rota não pertence à sua cidade" });
+  if (route && !await canUseRoute(prisma, user.cityId, route)) return res.status(403).json({ error: "A rota não pertence à sua cidade" });
   if (pickupPointId) {
     const point = await prisma.pickupPoint.findUnique({ where: { id: pickupPointId } });
     if (!point || !point.active) return res.status(404).json({ error: "Ponto não encontrado ou inativo" });
-    if (point.cityId !== user.cityId) return res.status(403).json({ error: "Ponto não pertence à sua cidade" });
+    if (point.cityId !== (route?.cityId ?? user.cityId)) return res.status(403).json({ error: "Ponto não pertence à sua cidade" });
     if (point.type !== schedule.type) return res.status(400).json({ error: "Ponto incompatível com o tipo do horário" });
     if (point.type === "volta" && schedule.universityId && point.universityId !== schedule.universityId) return res.status(400).json({ error: "Ponto de volta não pertence à universidade selecionada" });
     if (routeId) { const routePoint = route?.points.find((item) => item.pickupPointId === pickupPointId); if (!routePoint) return res.status(400).json({ error: "Ponto não pertence à rota" }); }
   } else if ((route?.points.length ?? 0) > 1) return res.status(400).json({ error: "Selecione um ponto para esta rota" });
   const activeExisting = await prisma.reservation.findFirst({ where: { userId: user.id, scheduleId, dayOfWeek: dayOfWeek ?? null, status: { in: ["pending", "confirmed"] } } });
   if (activeExisting) return res.status(409).json({ error: "Você já possui horário salvo para este período" });
-  const inactiveExisting = await prisma.reservation.findFirst({ where: { userId: user.id, scheduleId, dayOfWeek: dayOfWeek ?? null, status: { in: ["canceled", "absent"] } }, orderBy: { updatedAt: "desc" } });
-  if (inactiveExisting) {
-    const restored = await prisma.reservation.update({ where: { id: inactiveExisting.id }, data: { status: "pending", routeId, pickupPointId }, include: { user: true, schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true, driver: true } }, pickupPoint: true } });
-    if (restored.routeId) { emitToUser(user.id, "reservation:created", restored); await emitOccupancy(restored.routeId, restored.id, restored.scheduleId, restored.dayOfWeek, "pending"); }
-    return res.status(200).json(restored);
-  }
-  const reservation = await prisma.reservation.create({ data: { userId: user.id, scheduleId, routeId, pickupPointId, dayOfWeek, status: "pending" }, include: { user: true, schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true, driver: true } }, pickupPoint: true } });
-  await notifyUser(user.id, "Confirmação pendente", `${dayOfWeek ?? "Dia selecionado"}: sua ${tripLabel(reservation.schedule.type)} às ${reservation.schedule.time} foi salva. Confirme se você vai ou marque que não vai até o horário da viagem.`, NotificationType.warning, { source: "reservation_pending", reservationId: reservation.id, scheduleId, routeId, pickupPointId, dayOfWeek, status: "pending" });
-  if (route) { emitToUser(user.id, "reservation:created", reservation); await emitOccupancy(route.id, reservation.id, scheduleId, dayOfWeek, "pending"); }
-  await createAuditLog({ userId: user.id, cityId: user.cityId, action: "create", entity: "Reservation", entityId: reservation.id, description: "Aluno criou horário pendente de confirmação", metadata: { scheduleId, routeId, pickupPointId, status: "pending" }, ...getRequestAuditData(req, res) });
+  const reservation = await prisma.reservation.create({ data: { userId: user.id, scheduleId, routeId, pickupPointId, dayOfWeek, status: "confirmed" }, include: { schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true } }, pickupPoint: true } });
+  await notifyUser(user.id, "Horário adicionado à grade", `${dayOfWeek}: sua presença é automática na ${tripLabel(reservation.schedule.type)} às ${reservation.schedule.time}. Informe ausência por data até 1 hora antes da saída.`, NotificationType.info, { source: "weekly_plan_created", reservationId: reservation.id });
+  if (route) { emitToUser(user.id, "reservation:created", reservation); await emitOccupancy(route.id, reservation.id, scheduleId, dayOfWeek, "confirmed"); }
+  await createAuditLog({ userId: user.id, cityId: user.cityId, action: "create", entity: "Reservation", entityId: reservation.id, description: "Aluno adicionou horário à grade com presença automática", metadata: { scheduleId, routeId, pickupPointId, status: "pending" }, ...getRequestAuditData(req, res) });
   return res.status(201).json(reservation);
 }
 
@@ -216,62 +144,29 @@ export async function createRoundTripReservation(req, res) {
       const goingData = await validateReservationInput(tx, user, going, "ida");
       const returningData = await validateReservationInput(tx, user, returning, "volta");
       if (goingData.schedule.universityId && returningData.schedule.universityId && goingData.schedule.universityId !== returningData.schedule.universityId) throw new Error("A ida e a volta precisam ser da mesma universidade");
-      if (shiftFromTime(goingData.schedule.time) !== shift || shiftFromTime(returningData.schedule.time) !== shift) throw new Error("Os horários selecionados não pertencem ao turno escolhido");
-      const goingReservation = await tx.reservation.create({ data: { userId: user.id, scheduleId: going.scheduleId, routeId: going.routeId, pickupPointId: goingData.pickupPointId, dayOfWeek, status: "pending" }, include: { schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true, driver: true } }, pickupPoint: true } });
-      const returnReservation = await tx.reservation.create({ data: { userId: user.id, scheduleId: returning.scheduleId, routeId: returning.routeId, pickupPointId: returningData.pickupPointId, dayOfWeek, status: "pending" }, include: { schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true, driver: true } }, pickupPoint: true } });
+      if (shiftFromTime(goingData.schedule.time) !== shift) throw new Error("A ida não pertence ao turno escolhido");
+      if (returningData.schedule.time <= goingData.schedule.time) throw new Error("A volta precisa ser posterior à ida");
+      const weeklyGroupId = randomUUID();
+      const goingReservation = await tx.reservation.create({ data: { userId: user.id, scheduleId: going.scheduleId, routeId: going.routeId, pickupPointId: goingData.pickupPointId, dayOfWeek, weeklyGroupId, status: "confirmed" }, include: { schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true, driver: { select: { id: true, nome: true } } } }, pickupPoint: true } });
+      const returnReservation = await tx.reservation.create({ data: { userId: user.id, scheduleId: returning.scheduleId, routeId: returning.routeId, pickupPointId: returningData.pickupPointId, dayOfWeek, weeklyGroupId, status: "confirmed" }, include: { schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true, driver: { select: { id: true, nome: true } } } }, pickupPoint: true } });
       return { going: goingReservation, returning: returnReservation };
     });
-    await notifyUser(user.id, "Confirmação pendente", `${dayOfWeek}: sua ida e volta foram salvas. Confirme presença em cada viagem antes do horário.`, NotificationType.warning, { source: "roundtrip_pending", dayOfWeek, shift, goingReservationId: result.going.id, returningReservationId: result.returning.id, status: "pending" });
-    if (result.going.routeId) await emitOccupancy(result.going.routeId, result.going.id, result.going.scheduleId, dayOfWeek, "pending");
-    if (result.returning.routeId) await emitOccupancy(result.returning.routeId, result.returning.id, result.returning.scheduleId, dayOfWeek, "pending");
-    await createAuditLog({ userId: user.id, cityId: user.cityId, action: "create", entity: "Reservation", entityId: `${result.going.id},${result.returning.id}`, description: "Aluno criou ida e volta pendentes de confirmação", metadata: { dayOfWeek, shift, going, returning, status: "pending" }, ...getRequestAuditData(req, res) });
+    await notifyUser(user.id, "Grade semanal atualizada", `${dayOfWeek}: ida e volta salvas com presença automática. Se não for, avise até 1 hora antes da saída da viagem.`, NotificationType.info, { source: "weekly_plan_created", dayOfWeek, shift });
+    if (result.going.routeId) await emitOccupancy(result.going.routeId, result.going.id, result.going.scheduleId, dayOfWeek, "confirmed");
+    if (result.returning.routeId) await emitOccupancy(result.returning.routeId, result.returning.id, result.returning.scheduleId, dayOfWeek, "confirmed");
+    await createAuditLog({ userId: user.id, cityId: user.cityId, action: "create", entity: "Reservation", entityId: `${result.going.id},${result.returning.id}`, description: "Aluno adicionou ida e volta à grade com presença automática", metadata: { dayOfWeek, shift, going, returning, status: "pending" }, ...getRequestAuditData(req, res) });
     return res.status(201).json(result);
   } catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : "Erro ao salvar horário completo" }); }
 }
 
 export async function getMyReservations(req, res) {
-  const reservations = await prisma.reservation.findMany({ where: { userId: req.user.id }, include: { schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true, driver: true, reservations: { where: { status: "confirmed" }, select: { id: true } } } }, pickupPoint: true }, orderBy: { createdAt: "desc" } });
-  return res.json(reservations);
+  const reservations = await prisma.reservation.findMany({ where: { userId: req.user.id }, include: { schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true, driver: { select: { id: true, nome: true } } } }, pickupPoint: true }, orderBy: { createdAt: "desc" } });
+  return res.json(reservations.map((plan) => ({ ...plan, status: plan.status === "pending" ? "confirmed" : plan.status })));
 }
 
 export async function confirmReservation(req, res) {
-  const user = req.user;
-  const parsed = cancelReservationSchema.safeParse(req.params);
-  if (!parsed.success) return res.status(400).json({ error: "Dados inválidos", details: parsed.error.flatten() });
-  const { id } = parsed.data;
-  const reservation = await prisma.reservation.findUnique({ where: { id }, include: { user: true, schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true, driver: true, reservations: { where: { status: "confirmed" } } } }, pickupPoint: true } });
-  if (!reservation) return res.status(404).json({ error: "Reserva não encontrada" });
-  if (reservation.userId !== user.id && user.role !== "admin") return res.status(403).json({ error: "Você não tem permissão para confirmar esta reserva" });
-  if (reservation.status === "confirmed") return res.json(reservation);
-  const activeExisting = await prisma.reservation.findFirst({ where: { id: { not: id }, userId: reservation.userId, scheduleId: reservation.scheduleId, dayOfWeek: reservation.dayOfWeek, status: "confirmed" } });
-  if (activeExisting) return res.status(409).json({ error: "Já existe uma reserva confirmada para este horário" });
-  const updated = await prisma.reservation.update({ where: { id }, data: { status: "confirmed" }, include: { user: true, schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true, driver: true } }, pickupPoint: true } });
-  await notifyStudentAttendanceChange(updated, "confirmed");
-
-  if (updated.routeId) {
-    await notifyDriverAttendanceChange(updated, "confirmed");
-    await emitOccupancy(updated.routeId, updated.id, updated.scheduleId, updated.dayOfWeek, "confirmed");
-  }
-  await createAuditLog({ userId: user.id, cityId: user.cityId, action: "update", entity: "Reservation", entityId: updated.id, description: "Reserva confirmada", ...getRequestAuditData(req, res) });
-  return res.json(updated);
+  return res.status(409).json({ error: "A presença é automática. Para desfazer uma ausência, use Minha Viagem por data." });
 }
-
 export async function cancelReservation(req, res) {
-  const user = req.user;
-  const parsed = cancelReservationSchema.safeParse(req.params);
-  if (!parsed.success) return res.status(400).json({ error: "Dados inválidos", details: parsed.error.flatten() });
-  const { id } = parsed.data;
-  const reservation = await prisma.reservation.findUnique({ where: { id }, include: { user: true, schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true, driver: true } }, pickupPoint: true } });
-  if (!reservation) return res.status(404).json({ error: "Reserva não encontrada" });
-  if (reservation.userId !== user.id && user.role !== "admin") return res.status(403).json({ error: "Você não tem permissão para cancelar esta reserva" });
-  if (reservation.status === "canceled") return res.json(reservation);
-  const updated = await prisma.reservation.update({ where: { id }, data: { status: "canceled" }, include: { user: true, schedule: { include: { university: true } }, route: { include: { city: true, vehicle: true, driver: true } }, pickupPoint: true } });
-  await notifyStudentAttendanceChange(updated, "canceled");
-
-  if (updated.routeId) {
-    await notifyDriverAttendanceChange(updated, "canceled");
-    await emitOccupancy(updated.routeId, updated.id, updated.scheduleId, updated.dayOfWeek, "canceled");
-  }
-  await createAuditLog({ userId: user.id, cityId: user.cityId, action: "cancel", entity: "Reservation", entityId: updated.id, description: "Reserva marcada como não vou", ...getRequestAuditData(req, res) });
-  return res.json(updated);
+  return res.status(409).json({ error: "Informe ausência na viagem por data ou retire o horário em Meus Horários." });
 }

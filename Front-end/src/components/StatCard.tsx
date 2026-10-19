@@ -10,7 +10,7 @@ interface StatCardProps {
 const colorMap = {
   primary: "bg-primary/10 text-primary",
   secondary: "bg-secondary/20 text-secondary-foreground",
-  accent: "bg-accent/10 text-accent",
+  accent: "bg-accent/10 text-primary",
   success: "bg-success/10 text-success",
   warning: "bg-warning/10 text-warning",
 };

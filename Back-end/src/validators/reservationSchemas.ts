@@ -1,14 +1,16 @@
 import { z } from "zod";
 
+const dayOfWeek = z.enum(["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]);
+
 export const createReservationSchema = z.object({
   scheduleId: z.coerce.number().int().positive(),
   routeId: z.coerce.number().int().positive().optional(),
   pickupPointId: z.coerce.number().int().positive().optional(),
-  dayOfWeek: z.string().trim().min(1).max(20).optional(),
+  dayOfWeek,
 });
 
 export const createRoundTripReservationSchema = z.object({
-  dayOfWeek: z.string().trim().min(1).max(20),
+  dayOfWeek,
   shift: z.enum(["manha", "tarde", "noite"]),
   going: z.object({
     scheduleId: z.coerce.number().int().positive(),

@@ -1,4 +1,5 @@
 import { prisma } from "../lib/prisma";
+import { sameName } from "../utils/textComparison";
 import { createAuditLog, getRequestAuditData } from "../utils/audit";
 
 function allowedCityIds(req): number[] {
@@ -47,12 +48,13 @@ export async function createUniversity(req, res) {
     return res.status(404).json({ error: "Cidade não encontrada" });
   }
 
-  const duplicate = await prisma.university.findFirst({
+  const candidates = await prisma.university.findMany({
     where: {
       cityId: requestedCityId,
-      name: { equals: name, mode: "insensitive" },
     },
+    select: { name: true },
   });
+  const duplicate = candidates.some((candidate) => sameName(candidate.name, name));
 
   if (duplicate) {
     return res.status(409).json({ error: "Universidade já cadastrada nesta cidade" });
@@ -110,13 +112,14 @@ export async function updateUniversity(req, res) {
     return res.status(404).json({ error: "Cidade não encontrada" });
   }
 
-  const duplicate = await prisma.university.findFirst({
+  const candidates = await prisma.university.findMany({
     where: {
       id: { not: id },
       cityId: nextCityId,
-      name: { equals: nextName, mode: "insensitive" },
     },
+    select: { name: true },
   });
+  const duplicate = candidates.some((candidate) => sameName(candidate.name, nextName));
 
   if (duplicate) {
     return res.status(409).json({ error: "Universidade já cadastrada nesta cidade" });

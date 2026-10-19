@@ -1,0 +1,16 @@
+import PaginatedContent from "@/components/PaginatedContent";
+import { useState } from "react";
+import { api } from "@/lib/api";
+import { useFeatureData, featureError } from "@/hooks/useFeatureData";
+import { useToast } from "@/hooks/use-toast";
+import FeaturePanel from "@/components/FeaturePanel";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+
+interface Request { id: number; kind: string; status: string; proposedData: Record<string, string>; reviewNote?: string; cityId: number; targetCityId?: number; city?: { name: string; state: string }; user: { nome: string }; }
+export default function AdminStudentRequests() {
+  const list = useFeatureData<Request[]>("/admin/student-requests", []); const [notes, setNotes] = useState<Record<number, string>>({}); const [saving, setSaving] = useState<number | null>(null); const { toast } = useToast();
+  async function review(id: number, status: string) { setSaving(id); try { await api.patch(`/admin/student-requests/${id}`, { status, note: notes[id] }); await list.reload(); toast({ title: "Solicitação analisada" }); } catch (cause) { toast({ title: "Não foi possível analisar", description: featureError(cause), variant: "destructive" }); } finally { setSaving(null); } }
+  return <FeaturePanel title="Solicitações de alunos" description="Alterações cadastrais do seu município e transferências para seu município. A origem não precisa aprovar a transferência." {...list} reload={() => void list.reload()}>{!list.loading && !list.data.length && <p>Nenhuma solicitação.</p>}{<PaginatedContent label="Solicitações de alunos" pageSize={4}>{list.data.map((item) => <section key={item.id} className="rounded-xl border bg-card p-4 space-y-3"><h2 className="font-semibold">{item.user.nome} · {item.kind === "transfer" ? "Transferência" : "Alteração cadastral"}</h2><p className="text-sm">{item.status === "pending" ? "Aguardando análise" : item.status === "approved" ? "Aprovada" : "Rejeitada"}</p>{item.kind === "transfer" ? <p className="text-sm">Município de origem: {item.city?.name ?? "Não informado"}/{item.city?.state ?? ""}. A aprovação encerra os vínculos futuros anteriores, mantém o histórico e transfere a administração do cadastro.</p> : <dl className="text-sm">{Object.entries(item.proposedData).map(([key, value]) => <div key={key}><dt className="inline font-medium">{({ email: "E-mail", cpf: "CPF", institution: "Instituição" } as Record<string, string>)[key] ?? key}: </dt><dd className="inline break-words">{value}</dd></div>)}</dl>}{item.reviewNote && <p className="text-sm text-muted-foreground">{item.reviewNote}</p>}{item.status === "pending" && <><Label htmlFor={`request-note-${item.id}`}>Parecer obrigatório</Label><Textarea id={`request-note-${item.id}`} value={notes[item.id] ?? ""} maxLength={500} onChange={(event) => setNotes((current) => ({ ...current, [item.id]: event.target.value }))} /><div className="flex gap-2"><Button disabled={saving !== null || (notes[item.id]?.trim().length ?? 0) < 3} onClick={() => void review(item.id, "approved")}>Aprovar</Button><Button variant="outline" disabled={saving !== null || (notes[item.id]?.trim().length ?? 0) < 3} onClick={() => void review(item.id, "rejected")}>Rejeitar</Button></div></>}</section>)}</PaginatedContent>}</FeaturePanel>;
+}

@@ -1,6 +1,13 @@
 import { prisma } from "../lib/prisma";
+import { ensureTrips, requestedDate } from "../services/tripService";
+import { accessibleRouteIds } from "../services/partnershipService";
+import { enrichTrip } from "../services/operationService";
+import { datedSchedule } from "../utils/datedSchedule";
 
 export async function getAvailableRoutes(req, res) {
+  let date: string;
+  try { date = requestedDate(req.query.date); await ensureTrips(date); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : "Data inválida" }); }
   const user = req.user;
 
   if (user.role !== "student") {
@@ -14,7 +21,7 @@ export async function getAvailableRoutes(req, res) {
   const routes = await prisma.transportRoute.findMany({
     where: {
       active: true,
-      cityId: user.cityId,
+      OR: [{ cityId: user.cityId }, { id: { in: await accessibleRouteIds(prisma, user.cityId, date) } }],
       schedule: { active: true },
     },
     include: {
@@ -27,22 +34,29 @@ export async function getAvailableRoutes(req, res) {
           pickupPoint: {
             is: {
               active: true,
-              cityId: user.cityId,
             },
           },
         },
         include: { pickupPoint: { include: { university: true, city: true } } },
         orderBy: { order: "asc" },
       },
-      reservations: { where: { status: "confirmed" }, select: { id: true } },
+      trips: { where: { serviceDate: date, user: { status: "active" } }, select: { id: true, status: true, departureAt: true, schedule: { include: { university: true } } }, orderBy: { id: "asc" } },
     },
     orderBy: [{ schedule: { time: "asc" } }, { name: "asc" }],
   });
 
-  return res.json(routes);
+  if (req.query.scope === "weekly") return res.json(routes.map(({ trips, ...route }) => ({ ...route, serviceDate: date, reservations: trips.filter((trip) => trip.status === "confirmed").map((trip) => ({ id: trip.id })) })));
+  return res.json(await Promise.all(routes.map(async ({ trips, ...route }) => {
+    const current = await enrichTrip({ routeId: route.id, serviceDate: date, route });
+    const confirmed = trips.filter((trip) => trip.status === "confirmed").map((trip) => ({ id: trip.id }));
+    return { ...current.route, schedule: datedSchedule(trips, route.schedule), serviceDate: date, operation: current.operation, reservations: confirmed, currentCount: confirmed.length };
+  })));
 }
 
 export async function getStudentsByRoute(req, res) {
+  let date: string;
+  try { date = requestedDate(req.query.date); await ensureTrips(date); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : "Data inválida" }); }
   const { routeId } = req.params;
   const user = req.user;
   const allowedCities = req.allowedCities ?? (user?.cityId ? [user.cityId] : []);
@@ -51,9 +65,11 @@ export async function getStudentsByRoute(req, res) {
   if (!route || !allowedCities.includes(route.cityId)) {
     return res.status(404).json({ error: "Rota não encontrada para sua cidade" });
   }
+  if (user.role === "driver" && !await prisma.routeRun.findFirst({ where: { routeId: route.id, serviceDate: date, driverId: user.id } })) return res.status(403).json({ error: "Rota não atribuída a você nesta data" });
 
-  const reservations = await prisma.reservation.findMany({
+  const reservations = await prisma.tripOccurrence.findMany({
     where: {
+      serviceDate: date,
       routeId: Number(routeId),
       status: "confirmed",
     },
@@ -77,6 +93,9 @@ export async function getStudentsByRoute(req, res) {
 }
 
 export async function getMyTripPassengers(req, res) {
+  let date: string;
+  try { date = requestedDate(req.query.date); await ensureTrips(date); }
+  catch (error) { return res.status(400).json({ error: error instanceof Error ? error.message : "Data inválida" }); }
   const user = req.user;
 
   if (!user?.cityId) return res.status(403).json({ error: "Usuário sem cidade definida" });
@@ -89,14 +108,14 @@ export async function getMyTripPassengers(req, res) {
     return res.status(400).json({ error: "Rota inválida" });
   }
 
-  const ownReservations = await prisma.reservation.findMany({
+  const ownReservations = await prisma.tripOccurrence.findMany({
     where: {
+      serviceDate: date,
       userId: user.id,
       status: "confirmed",
       ...(requestedRouteId ? { routeId: requestedRouteId } : {}),
       ...(requestedDay ? { dayOfWeek: requestedDay } : {}),
       route: {
-        cityId: user.cityId,
         ...(requestedType ? { schedule: { type: requestedType } } : {}),
       },
     },
@@ -110,8 +129,10 @@ export async function getMyTripPassengers(req, res) {
     ownReservations.map((reservation) => `${reservation.routeId}:${reservation.dayOfWeek ?? ""}`),
   );
 
-  const passengers = await prisma.reservation.findMany({
+  const passengers = await prisma.tripOccurrence.findMany({
     where: {
+      serviceDate: date,
+      user: { status: "active" },
       routeId: { in: routeIds },
       status: "confirmed",
       ...(requestedDay ? { dayOfWeek: requestedDay } : {}),

@@ -1,0 +1,41 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "FRONTEND - OesteGoU",
+      "type": "shell",
+      "command": "npm.cmd",
+      "args": ["run", "dev", "--", "--port", "8080", "--strictPort"],
+      "options": { "cwd": "${workspaceFolder}/Front-end" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "group": "OesteGoU", "clear": false }
+    },
+    {
+      "label": "BACKEND - OesteGoU",
+      "type": "shell",
+      "command": "npm.cmd",
+      "args": ["run", "dev"],
+      "options": { "cwd": "${workspaceFolder}/Back-end" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "group": "OesteGoU", "clear": false }
+    },
+    {
+      "label": "PRISMA STUDIO - OesteGoU",
+      "type": "shell",
+      "command": "npm.cmd",
+      "args": ["run", "db:studio"],
+      "options": { "cwd": "${workspaceFolder}/Back-end" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "group": "OesteGoU", "clear": false }
+    },
+    {
+      "label": "OesteGoU - iniciar ambiente local",
+      "dependsOn": ["FRONTEND - OesteGoU", "BACKEND - OesteGoU", "PRISMA STUDIO - OesteGoU"],
+      "dependsOrder": "parallel",
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import PaginatedContent from "@/components/PaginatedContent";
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Bus, Pencil, Plus, Search } from "lucide-react";
@@ -10,6 +11,8 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import PageHeader from "@/components/admin/PageHeader";
 import { api } from "@/lib/api";
+import { featureError } from "@/hooks/useFeatureData";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 
 interface Props {
   adminCity: string;
@@ -23,6 +26,7 @@ interface Vehicle {
   model?: string | null;
   capacity: number;
   active: boolean;
+  maintenanceBlocked?: boolean;
   city?: { name: string; state: string } | null;
 }
 
@@ -44,9 +48,9 @@ export default function AdminFleet({ adminCity, adminState }: Props) {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyVehicle);
 
-  async function loadVehicles() {
+  async function loadVehicles(showLoader = true) {
     try {
-      setLoading(true);
+      if (showLoader) setLoading(true);
       const { data } = await api.get("/admin/vehicles");
       setVehicles(data ?? []);
     } catch {
@@ -57,6 +61,7 @@ export default function AdminFleet({ adminCity, adminState }: Props) {
   }
 
   useEffect(() => { loadVehicles(); }, []);
+  useLiveRefresh(() => loadVehicles(false));
 
   const filteredVehicles = useMemo(() => vehicles.filter((vehicle) => {
     const matchSearch = search.trim() ? `${vehicle.plate} ${vehicle.name ?? ""} ${vehicle.model ?? ""}`.toLowerCase().includes(search.toLowerCase()) : true;
@@ -78,14 +83,14 @@ export default function AdminFleet({ adminCity, adminState }: Props) {
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const payload = { plate: form.plate.trim().toUpperCase(), name: form.name.trim() || undefined, model: form.model.trim() || undefined, capacity: Number(form.capacity), active: form.active };
+    const payload = { plate: form.plate.trim().toUpperCase(), name: form.name.trim() || null, model: form.model.trim() || null, capacity: Number(form.capacity), active: form.active };
     try {
       if (form.id) { await api.patch(`/admin/vehicles/${form.id}`, payload); toast({ title: "Veículo atualizado" }); }
       else { await api.post("/admin/vehicles", payload); toast({ title: "Veículo cadastrado" }); }
       setOpen(false);
       await loadVehicles();
-    } catch {
-      toast({ title: "Erro ao salvar veículo", description: "Verifique os dados e tente novamente.", variant: "destructive" });
+    } catch (cause) {
+      toast({ title: "Erro ao salvar veículo", description: featureError(cause), variant: "destructive" });
     }
   };
 
@@ -124,15 +129,16 @@ export default function AdminFleet({ adminCity, adminState }: Props) {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-          {filteredVehicles.map((vehicle) => (
+          {<PaginatedContent label="Veículos" resetKey={[search,statusFilter].join("|")} pageSize={4}>{filteredVehicles.map((vehicle) => (
             <motion.div key={vehicle.id} layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="bg-card border border-border rounded-xl p-4 space-y-3 min-w-0">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1 truncate"><Bus className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">{vehicle.model ?? "Modelo não informado"}</span></div>
-                  <h3 className="font-heading font-bold text-foreground tracking-wide break-words">{vehicle.plate}</h3>
+                  <h2 className="font-heading font-bold text-foreground tracking-wide break-words">{vehicle.plate}</h2>
                   <p className="text-sm text-muted-foreground truncate">{vehicle.name ?? "Sem nome"}</p>
                 </div>
                 <Badge variant={vehicle.active ? "default" : "secondary"}>{vehicle.active ? "Ativo" : "Inativo"}</Badge>
+                {vehicle.maintenanceBlocked && <Badge variant="destructive">Em manutenção</Badge>}
               </div>
               <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2 text-xs">
                 <div className="rounded-md bg-muted/40 p-2"><p className="text-muted-foreground">Capacidade</p><p className="font-medium text-foreground">{vehicle.capacity} lugares</p></div>
@@ -142,14 +148,14 @@ export default function AdminFleet({ adminCity, adminState }: Props) {
                 <Button variant="outline" size="sm" className="flex-1" onClick={() => openEdit(vehicle)}><Pencil className="w-3.5 h-3.5 mr-1.5" /> Editar</Button>
               </div>
             </motion.div>
-          ))}
+          ))}</PaginatedContent>}
         </div>
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle className="flex items-center gap-2"><Bus className="w-5 h-5 text-primary" /> {form.id ? "Editar transporte" : "Novo transporte"}</DialogTitle><DialogDescription>Cadastre as informações do veículo.</DialogDescription></DialogHeader>
-          <form onSubmit={handleSubmit} className="space-y-4"><div className="grid grid-cols-1 sm:grid-cols-2 gap-4"><div className="space-y-2"><Label>Placa</Label><Input value={form.plate} onChange={(e) => setForm((s) => ({ ...s, plate: e.target.value }))} required /></div><div className="space-y-2"><Label>Capacidade</Label><Input type="number" min={1} value={form.capacity} onChange={(e) => setForm((s) => ({ ...s, capacity: Number(e.target.value) }))} required /></div><div className="space-y-2 sm:col-span-2"><Label>Nome</Label><Input value={form.name} onChange={(e) => setForm((s) => ({ ...s, name: e.target.value }))} placeholder="Ônibus 01" /></div><div className="space-y-2 sm:col-span-2"><Label>Modelo</Label><Input value={form.model} onChange={(e) => setForm((s) => ({ ...s, model: e.target.value }))} placeholder="Micro-ônibus" /></div><div className="space-y-2 sm:col-span-2"><Label>Status</Label><select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={String(form.active)} onChange={(e) => setForm((s) => ({ ...s, active: e.target.value === "true" }))}><option value="true">Ativo</option><option value="false">Inativo</option></select></div></div><DialogFooter><Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancelar</Button><Button type="submit">Salvar</Button></DialogFooter></form>
+          <form onSubmit={handleSubmit} className="space-y-4"><div className="grid grid-cols-1 sm:grid-cols-2 gap-4"><div className="space-y-2"><Label htmlFor="field-adminfleet-1">Placa</Label><Input id="field-adminfleet-1" value={form.plate} onChange={(e) => setForm((s) => ({ ...s, plate: e.target.value }))} required /></div><div className="space-y-2"><Label htmlFor="field-adminfleet-2">Capacidade</Label><Input id="field-adminfleet-2" type="number" min={1} value={form.capacity} onChange={(e) => setForm((s) => ({ ...s, capacity: Number(e.target.value) }))} required /></div><div className="space-y-2 sm:col-span-2"><Label htmlFor="field-adminfleet-3">Nome</Label><Input id="field-adminfleet-3" value={form.name} onChange={(e) => setForm((s) => ({ ...s, name: e.target.value }))} placeholder="Ônibus 01" /></div><div className="space-y-2 sm:col-span-2"><Label htmlFor="field-adminfleet-4">Modelo</Label><Input id="field-adminfleet-4" value={form.model} onChange={(e) => setForm((s) => ({ ...s, model: e.target.value }))} placeholder="Micro-ônibus" /></div><div className="space-y-2 sm:col-span-2"><Label htmlFor="field-adminfleet-5">Status</Label><select id="field-adminfleet-5" className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={String(form.active)} onChange={(e) => setForm((s) => ({ ...s, active: e.target.value === "true" }))}><option value="true">Ativo</option><option value="false">Inativo</option></select></div></div><DialogFooter><Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancelar</Button><Button type="submit">Salvar</Button></DialogFooter></form>
         </DialogContent>
       </Dialog>
     </div>
@@ -157,6 +163,6 @@ export default function AdminFleet({ adminCity, adminState }: Props) {
 }
 
 function SummaryCard({ label, value, tone }: { label: string; value: number; tone: "default" | "success" | "danger" }) {
-  const toneClass = { default: "text-foreground", success: "text-emerald-600 dark:text-emerald-400", danger: "text-destructive" }[tone];
+  const toneClass = { default: "text-foreground", success: "text-emerald-800 dark:text-emerald-400", danger: "text-destructive" }[tone];
   return <div className="bg-card border border-border rounded-xl p-3 min-w-0"><p className="text-xs text-muted-foreground truncate">{label}</p><p className={cn("text-2xl font-heading font-bold", toneClass)}>{value}</p></div>;
 }

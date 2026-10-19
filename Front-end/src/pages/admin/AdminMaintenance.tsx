@@ -1,3 +1,4 @@
+import PaginatedContent from "@/components/PaginatedContent";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, Clock3, Loader2, Wrench } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
@@ -175,7 +176,7 @@ export default function AdminMaintenance() {
           <div className="p-10 text-center text-sm text-muted-foreground">Nenhum chamado encontrado para os filtros selecionados.</div>
         ) : (
           <div className="divide-y divide-border">
-            {tickets.map((ticket) => (
+            {<PaginatedContent label="Chamados de manutenção" resetKey={[statusFilter,severityFilter].join("|")} pageSize={4}>{tickets.map((ticket) => (
               <button key={ticket.id} type="button" onClick={() => openTicket(ticket)} className="w-full p-4 text-left hover:bg-muted/40 transition-colors">
                 <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
                   <div className="min-w-0">
@@ -194,7 +195,7 @@ export default function AdminMaintenance() {
                   <span className="text-xs text-muted-foreground shrink-0">{new Date(ticket.createdAt).toLocaleString("pt-BR")}</span>
                 </div>
               </button>
-            ))}
+            ))}</PaginatedContent>}
           </div>
         )}
       </div>

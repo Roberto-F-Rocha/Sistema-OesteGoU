@@ -1,3 +1,4 @@
+import PaginatedContent from "@/components/PaginatedContent";
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Search, ShieldAlert, Truck } from "lucide-react";
 import PageHeader from "@/components/admin/PageHeader";
@@ -14,6 +15,9 @@ import {
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
+import TemporaryPassword from "@/components/admin/TemporaryPassword";
+import DriverDocuments from "@/components/admin/DriverDocuments";
+import StaffRegistration from "@/components/admin/StaffRegistration";
 
 interface Props {
   adminCity: string;
@@ -129,6 +133,8 @@ export default function AdminDrivers({ adminCity, adminState }: Props) {
 
     return (
       <div className="flex justify-end gap-2">
+        <DriverDocuments userId={driver.id} name={driver.nome} />
+        {driver.status === "active" && <TemporaryPassword userId={driver.id} />}
         {driver.status === "pending" && (
           <Button
             variant="default"
@@ -192,6 +198,7 @@ export default function AdminDrivers({ adminCity, adminState }: Props) {
     <div className="max-w-6xl mx-auto space-y-6">
       <PageHeader
         title="Motoristas"
+        actions={<StaffRegistration role="driver" onCreated={loadDrivers} />}
         description={`Motoristas vinculados a ${adminCity} / ${adminState}.`}
         icon={Truck}
       />
@@ -242,7 +249,7 @@ export default function AdminDrivers({ adminCity, adminState }: Props) {
                   </TableCell>
                 </TableRow>
               ) : (
-                filtered.map((driver) => (
+                <PaginatedContent label="Motoristas" resetKey={query} pageSize={10} table colSpan={5}>{filtered.map((driver) => (
                   <TableRow key={driver.id}>
                     <TableCell>
                       <div>
@@ -287,7 +294,7 @@ export default function AdminDrivers({ adminCity, adminState }: Props) {
                       {renderActions(driver)}
                     </TableCell>
                   </TableRow>
-                ))
+                ))}</PaginatedContent>
               )}
             </TableBody>
           </Table>

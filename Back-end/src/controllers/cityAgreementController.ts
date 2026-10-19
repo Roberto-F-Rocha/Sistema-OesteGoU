@@ -2,6 +2,9 @@ import { NotificationType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { createNotification } from "../services/notificationService";
 import { createAuditLog, getRequestAuditData } from "../utils/audit";
+import { z } from "zod";
+import { operationHandler } from "./operationController";
+import { localDate } from "../utils/tripDate";
 
 async function notifyCityAdmins(cityId: number, title: string, message: string, metadata: Record<string, unknown> = {}) {
   const admins = await prisma.user.findMany({
@@ -28,12 +31,14 @@ function parseOptionalDate(value: unknown) {
 }
 
 export async function listCityAgreements(req, res) {
+  await renewAgreements();
   const cityId = req.user?.cityId;
   if (!cityId) return res.status(403).json({ error: "Usuário sem cidade definida" });
 
   const agreements = await prisma.cityAgreement.findMany({
     where: { OR: [{ requesterCityId: cityId }, { partnerCityId: cityId }] },
     include: {
+      shares: { include: { route: { select: { id: true, name: true, cityId: true } } } },
       requesterCity: true,
       partnerCity: true,
       requestedBy: { select: { id: true, nome: true, email: true } },
@@ -90,7 +95,11 @@ export async function createCityAgreement(req, res) {
     return res.status(409).json({ error: existing.status === "active" ? "Já existe um vínculo ativo com essa cidade" : "Já existe uma solicitação pendente com essa cidade" });
   }
 
-  const agreement = await prisma.cityAgreement.create({
+  const closed = await prisma.cityAgreement.findFirst({ where: { status: { in: ["inactive", "rejected", "canceled"] }, OR: [{ requesterCityId, partnerCityId }, { requesterCityId: partnerCityId, partnerCityId: requesterCityId }] } });
+  const agreementData = {
+      requesterCityId, partnerCityId, status: "pending" as const, title: title || "Vínculo de transporte universitário", description, startsAt: startsAt ?? null, endsAt: endsAt ?? null, requestedById: user.id, approvedById: null, autoRenew: true,
+  };
+  const agreement = closed ? await prisma.cityAgreement.update({ where: { id: closed.id }, data: agreementData, include: { requesterCity: true, partnerCity: true } }) : await prisma.cityAgreement.create({
     data: {
       requesterCityId,
       partnerCityId,
@@ -189,6 +198,15 @@ export async function updateCityAgreementStatus(req, res) {
       source: "city_agreement_inactivated",
       agreementId,
     });
+    const crossCity = [
+      { user: { cityId: agreement.requesterCityId }, route: { cityId: agreement.partnerCityId } },
+      { user: { cityId: agreement.partnerCityId }, route: { cityId: agreement.requesterCityId } },
+    ];
+    const [plans, trips] = await Promise.all([
+      prisma.reservation.findMany({ where: { status: { in: ["confirmed", "pending"] }, OR: crossCity }, select: { userId: true } }),
+      prisma.tripOccurrence.findMany({ where: { serviceDate: { gte: localDate() }, status: "confirmed", OR: crossCity }, select: { userId: true } }),
+    ]);
+    for (const userId of new Set([...plans, ...trips].map((item) => item.userId))) await createNotification({ userId, title: "Parceria de transporte encerrada", message: "As viagens por data já agendadas foram mantidas. Novos agendamentos e a geração de próximas viagens nas rotas parceiras estão indisponíveis. Consulte sua grade e a administração.", link: "/aluno", metadata: { source: "city_agreement_inactivated", agreementId } });
   }
 
   await createAuditLog({
@@ -216,3 +234,28 @@ export async function listCities(req, res) {
 
   return res.json(cities);
 }
+
+export async function renewAgreements() {
+  const now = new Date();
+  const agreements = await prisma.cityAgreement.findMany({ where: { status: "active", autoRenew: true, endsAt: { lte: now } } });
+  for (const item of agreements) {
+    const length = Math.max(86400000, item.endsAt.getTime() - (item.startsAt?.getTime() ?? item.createdAt.getTime()));
+    const cycles = Math.max(1, Math.floor((now.getTime() - item.endsAt.getTime()) / length) + 1);
+    await prisma.cityAgreement.updateMany({ where: { id: item.id, status: "active", endsAt: item.endsAt }, data: { startsAt: new Date(item.endsAt.getTime() + (cycles - 1) * length), endsAt: new Date(item.endsAt.getTime() + cycles * length) } });
+  }
+}
+
+export const updateAgreementShares = operationHandler(async (req, res) => {
+  const { routeIds } = z.object({ routeIds: z.array(z.number().int().positive()).max(500) }).parse(req.body);
+  const unique = [...new Set(routeIds)];
+  const result = await prisma.$transaction(async (tx) => {
+    const agreement = await tx.cityAgreement.findUnique({ where: { id: Number(req.params.id) } });
+    if (!agreement || ![agreement.requesterCityId, agreement.partnerCityId].includes(req.user.cityId) || !["pending", "active"].includes(agreement.status)) throw new Error("Parceria não disponível para alteração");
+    if (await tx.transportRoute.count({ where: { id: { in: unique }, cityId: req.user.cityId, active: true } }) !== unique.length) throw new Error("Selecione somente rotas ativas do seu município");
+    await tx.agreementRouteShare.deleteMany({ where: { agreementId: agreement.id, route: { cityId: req.user.cityId }, routeId: { notIn: unique } } });
+    for (const routeId of unique) await tx.agreementRouteShare.upsert({ where: { agreementId_routeId: { agreementId: agreement.id, routeId } }, create: { agreementId: agreement.id, routeId }, update: {} });
+    return agreement;
+  });
+  await createAuditLog({ userId: req.user.id, cityId: req.user.cityId, action: "update", entity: "CityAgreement", entityId: result.id, description: "Rotas disponibilizadas na parceria atualizadas", metadata: { routeIds: unique }, ...getRequestAuditData(req, res) });
+  return res.json({ ok: true });
+});

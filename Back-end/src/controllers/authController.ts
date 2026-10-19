@@ -1,6 +1,8 @@
 import { prisma } from "../lib/prisma";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import { z } from "zod";
+import { getIO } from "../lib/socket";
 import {
   signAccessToken,
   signRefreshToken,
@@ -26,11 +28,11 @@ function normalizeCity(city?: { id: number; name: string; state: string } | null
 }
 
 export async function login(req, res) {
-  const { email, senha } = req.body;
-
-  if (!email || !senha) {
+  const parsed = z.object({ email: z.string().trim().toLowerCase().email(), senha: z.string().min(1).max(200) }).safeParse(req.body);
+  if (!parsed.success) {
     return res.status(400).json({ error: "E-mail e senha são obrigatórios" });
   }
+  const { email, senha } = parsed.data;
 
   const user = await prisma.user.findUnique({
     where: { email: String(email).toLowerCase() },
@@ -71,6 +73,7 @@ export async function login(req, res) {
       email: user.email,
       role: user.role,
       status: user.status,
+      mustChangePassword: user.mustChangePassword,
       cityId: user.cityId,
       city: normalizeCity(user.city),
       photo: getPhotoUrl(user.photo),
@@ -92,6 +95,7 @@ export async function me(req, res) {
       cityId: true,
       city: true,
       photo: true,
+      mustChangePassword: true,
     },
   });
 
@@ -106,6 +110,7 @@ export async function me(req, res) {
     email: user.email,
     role: user.role,
     status: user.status,
+    mustChangePassword: user.mustChangePassword,
     cityId: user.cityId,
     city: normalizeCity(user.city),
     photo: getPhotoUrl(user.photo),
@@ -130,7 +135,7 @@ export async function refresh(req, res) {
       include: { user: true },
     });
 
-    if (!session || session.expiresAt < new Date()) {
+    if (!session || session.expiresAt < new Date() || session.userId !== payload.id || (payload.version ?? 0) !== session.user.authVersion) {
       return res.status(401).json({ error: "Sessão inválida ou expirada" });
     }
 
@@ -142,7 +147,7 @@ export async function refresh(req, res) {
     const accessSecret = process.env.JWT_ACCESS_SECRET;
     if (!accessSecret) throw new Error("JWT_ACCESS_SECRET não definido");
 
-    const newAccessToken = jwt.sign({ id: payload.id }, accessSecret, { expiresIn: "15m" });
+    const newAccessToken = signAccessToken(session.user);
 
     return res.json({ accessToken: newAccessToken });
   } catch {
@@ -159,5 +164,21 @@ export async function logout(req, res) {
 
   await prisma.session.deleteMany({ where: { refreshToken } });
 
+  return res.status(204).send();
+}
+
+export async function changePassword(req, res) {
+  const parsed = z.object({ currentPassword: z.string().min(1).max(200), newPassword: z.string().min(8).refine((value) => Buffer.byteLength(value, "utf8") <= 72) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "A nova senha deve ter pelo menos 8 caracteres e no máximo 72 bytes" });
+  const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+  if (!await bcrypt.compare(parsed.data.currentPassword, user.senha)) return res.status(400).json({ error: "Senha atual incorreta" });
+  if (await bcrypt.compare(parsed.data.newPassword, user.senha)) return res.status(400).json({ error: "Escolha uma senha diferente da atual" });
+  const hash = await bcrypt.hash(parsed.data.newPassword, 12);
+  await prisma.$transaction(async (tx) => {
+    const updated = await tx.user.updateMany({ where: { id: user.id, authVersion: user.authVersion }, data: { senha: hash, mustChangePassword: false, passwordChangedAt: new Date(), authVersion: { increment: 1 } } });
+    if (!updated.count) throw new Error("Senha já alterada; entre novamente");
+    await tx.session.deleteMany({ where: { userId: user.id } });
+  });
+  getIO()?.in(`user_${user.id}`).disconnectSockets(true);
   return res.status(204).send();
 }
